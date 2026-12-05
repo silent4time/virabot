@@ -71,6 +71,8 @@ function reset_calls(): void
 }
 
 require_once dirname(__DIR__) . '/patch/deposit.php';
+$TEST_LOG = tempnam(sys_get_temp_dir(), 'vbdeplog');
+ini_set('error_log', $TEST_LOG);          // everything the code logs during the run is checked for secrets at the end
 
 $root = dirname(__DIR__);
 $textbotlang = require $root . '/patch/lang-fa.php';
@@ -886,6 +888,55 @@ check(strpos($ccB, 'vb_legacy_autoconfirm_run($pdo, $setting, time())') !== fals
 check((bool) preg_match("/\\['autoconfirmcart', 'offauto'\\]/", $tbl), 'autoconfirmcart still defaults to offauto (table.php)');
 check(strpos(file_get_contents("$root/panel/deposit.php"), "=== 'onauto'") !== false, 'panel refuses deposit_auto while legacy onauto is set');
 
+// ---------------------------------------------------------------- 17) security protections are always on (user, t149u)
+$rf = new ReflectionFunction('vb_dep_verify_request');
+check($rf->getNumberOfParameters() === 4 && $rf->getNumberOfRequiredParameters() === 4, 'HMAC verify has no option/bypass parameter');
+check(VB_DEP_AUTH_SKEW === 300 && VB_DEP_MAX_BODY === 16384 && VB_DEP_RL_IP === 60 && VB_DEP_RL_TOKEN === 120 && VB_DEP_EVENT_TTL === 86400, 'window/body/rate/replay limits are constants');
+$defs = array_keys(vb_dep_setting_defaults());
+check(!preg_grep('/hmac|signature|skew_auth|rate|max_body|replay|lock|verify|insecure|debug/i', $defs), 'no setting exists that could switch off HMAC, the window, rate limits, the body limit, replay or the lock');
+$apiSrc = file_get_contents("$root/patch/deposit_api.php");
+check(strpos($apiSrc, 'getenv') === false && strpos($apiSrc, '$_ENV') === false && strpos($apiSrc, '$_GET') === false || !preg_match('/\$_GET\[[^\]]*(skip|debug|insecure|nosig)/i', $apiSrc), 'API reads no env/query switch');
+check(substr_count($apiSrc, '> 16384)') === 2 && strpos($apiSrc, "file_get_contents('php://input', false, null, 0, 16385)") !== false && VB_DEP_MAX_BODY === 16384 && strpos($apiSrc, "'ip:'") !== false && strpos($apiSrc, 'VB_DEP_RL_IP') !== false && strpos($apiSrc, 'VB_DEP_RL_TOKEN') !== false && strpos($apiSrc, 'vb_dep_event_seen') !== false, 'API always applies the 16 KiB body limit (header and actual bytes, before bootstrap), IP + token rate limits and replay check');
+check(strpos($apiSrc, "vb_dep_on(\$s, 'deposit_api_enabled')") === false || strpos($apiSrc, 'vb_dep_verify_request') < strpos($apiSrc, "'deposit_api_enabled'"), 'turning the API off never skips auth (auth runs first; disabled ⇒ 403)');
+$evil = ['deposit_tol' => '1', 'deposit_skew_before' => '99999', 'deposit_future' => '99999', 'deposit_margin' => '0', 'deposit_window' => '9999999', 'deposit_competitor_win' => '0', 'ocr_min_conf' => '0'];
+$cfgE = vb_dep_cfg($evil, ['6037']);
+check($cfgE['tol'] === 120 && $cfgE['skew_before'] === 60 && $cfgE['future'] === 120 && $cfgE['margin'] === 90 && $cfgE['window'] === 1800 && $cfgE['competitor_win'] === 900, 'matcher settings are clamped: skew/future/window can only shrink, margin/competitor only grow');
+check(vb_dep_ocr_min_conf($evil) === 0.7 && vb_dep_ocr_min_conf(['ocr_min_conf' => '0.9']) === 0.9 && vb_dep_ocr_min_conf(['ocr_min_conf' => 'x']) === 0.7, 'ocr_min_conf cannot go below 0.7');
+check(vb_dep_cfg(['deposit_skew_before' => '10', 'deposit_margin' => '600'], [])['skew_before'] === 10 && vb_dep_cfg(['deposit_margin' => '600'], [])['margin'] === 600, 'stricter values are still honoured');
+check(vb_dep_safe_int('deposit_max_age', '9999999') === 172800 && vb_dep_safe_int('deposit_hold_minutes', '0') === 1, 'other numeric settings bounded too');
+// the clamps hold end-to-end, even when the DB rows are edited by hand
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+foreach (['deposit_competitor_win' => '0', 'deposit_skew_before' => '86400', 'deposit_margin' => '0', 'ocr_min_conf' => '0'] as $k => $v) {
+    $pdo->prepare('UPDATE PaySetting SET ValuePay = ? WHERE NamePay = ?')->execute([$v, $k]);
+}
+vb_dep_settings($pdo, true);
+$set('deposit_auto', 'on');
+$addInv('z00000000a', '501', '200000', 'waiting', $T0, '6037', '', $rc(2000000, $T0 + 300), 'typed');
+$addInv('z00000000b', '502', '200000', 'Unpaid', $T0 + 200);
+$addDep(2000000, $T0 + 310);
+$addInv('z00000000c', '503', '450000', 'waiting', $T0 + 3000, '6037', '', $rc(4500000, $T0 + 3060), 'typed');
+$addDep(4500000, $T0 + 3000 - 61);
+$addInv('z00000000d', '504', '650000', 'waiting', $T0, '6037', '', ['amount_rial' => 6500000, 'paid_at' => $T0 + 100, 'precision' => 'minute', 'dest_last4' => '6037', 'confidence' => 0.4, 'source' => 'ocr'], 'ocr');
+$addDep(6500000, $T0 + 110);
+reset_calls();
+$run = vb_dep_match_run($pdo, $T0 + 3200);
+check($run['results']['z00000000a']['status'] === 'ambiguous' && $st('z00000000a')['payment_Status'] === 'waiting', 'competitor_win=0 in the DB: competitor rule still applies');
+check($run['results']['z00000000c']['status'] !== 'matched' && $st('z00000000c')['payment_Status'] === 'waiting', 'skew_before=86400 in the DB: old deposit still cannot pay a newer invoice');
+check($run['results']['z00000000d']['status'] !== 'matched' && $st('z00000000d')['payment_Status'] === 'waiting', 'ocr_min_conf=0 in the DB: low-confidence OCR still not evidence');
+foreach (['deposit_competitor_win' => '900', 'deposit_skew_before' => '60', 'deposit_margin' => '90', 'ocr_min_conf' => '0.7'] as $k => $v) {
+    $set($k, $v);
+}
+$set('deposit_auto', 'off');
+$LOCK_OK = false;
+check(vb_payment_confirm('z00000000a', ['by' => 'auto', 'deposit_id' => 1])['code'] === 'busy' && vb_payment_confirm('z00000000a', ['by' => 'legacy_auto'])['code'] === 'busy' && vb_payment_confirm('z00000000a', ['by' => 'admin'])['code'] === 'busy', 'claim lock is taken on every path (auto, legacy, admin)');
+$LOCK_OK = true;
+$pnl = file_get_contents("$root/panel/deposit.php");
+check(strpos($pnl, 'vb_dep_safe_int($k, $_POST[$k])') !== false && strpos($pnl, "vb_dep_ocr_min_conf(['ocr_min_conf' => \$_POST['ocr_min_conf']])") !== false && strpos($pnl, 'deposit_api_token') !== false && !preg_match('/name="deposit_api_token"|name="deposit_sms_secret"/', $pnl), 'panel saves only clamped values and has no field to set the token/secret by hand');
+$srcAll = file_get_contents("$root/patch/deposit.php") . $apiSrc . file_get_contents("$root/patch/vision.php") . file_get_contents("$root/patch/cronbot/deposit_cron.php") . $pnl;
+preg_match_all('/error_log\((.*)\);/', $srcAll, $logs);
+check(!preg_grep('/\$tok|token\'\]|secret|\$raw|\$sig|ocr_key|\$cfg\[.key|\$headers|Authorization/i', $logs[1]), 'no error_log call takes a token, secret, OCR key, signature, header or raw body');
+
 // ---------------------------------------------------------------- 12) wiring in the real bot files (static)
 $idx = file_get_contents("$root/patch/index.php");
 $adm = file_get_contents("$root/patch/admin.php");
@@ -896,9 +947,12 @@ check(strpos($adm, "vb_dep_on(vb_dep_settings(\$pdo, true), 'deposit_auto')") !=
 check(strpos($idx, 'vb_dep_receipt_flow_active($pdo, $PaymentReport)') !== false && strpos($idx, 'vb_dep_store_notice($pdo, (string) $PaymentReport[\'id_order\'], $id_admin, $noticeSent)') !== false, 'receipt handler: new flow only when active; legacy notices store message ids');
 check(substr_count($idx, 'vb_dep_tag_invoice(') === 2, 'created_ts/shown_last4 written at invoice creation and on «continue unpaid»');
 check(strpos($idx, 'bin2hex(random_bytes(5))') !== false && strpos($idx, 'unique') === false, 'invoice id unchanged; no unique/random amount anywhere in index.php');
-check(substr_count($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php') === 2, 'manage.sh install + update lists carry the new files');
+check(strpos($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php)') !== false && substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 2, 'manage.sh install + update lists carry the new files');
 check(strpos($fn, 'cronbot/deposit_cron.php') !== false, 'activecron registers the 1-minute deposit cron');
 check(trim((string) file_get_contents("$root/VERSION")) === '5.8.6', 'released version untouched (5.8.6)');
 
+$logged = (string) file_get_contents($TEST_LOG);
+@unlink($TEST_LOG);
+check($logged !== '' && strpos($logged, $s1['deposit_api_token']) === false && strpos($logged, $s1['deposit_sms_secret']) === false && strpos($logged, 'k-test') === false && strpos($logged, $tok) === false, 'nothing logged during the whole run contains the API token, SMS secret or OCR key');
 echo "\n$pass passed, $fail failed\n";
 exit($fail ? 1 : 0);

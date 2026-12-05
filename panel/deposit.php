@@ -45,15 +45,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         vb_dep_set($pdo, 'deposit_shadow', $onoff('deposit_shadow'));
         vb_dep_set($pdo, 'ocr_enabled', $onoff('ocr_enabled'));
         vb_dep_set($pdo, 'deposit_match_mode', ($_POST['deposit_match_mode'] ?? '') === 'single' ? 'single' : 'receipt');
-        $ints = ['deposit_tol' => [120, 300], 'deposit_skew_before' => [0, 600], 'deposit_future' => [0, 600], 'deposit_margin' => [0, 3600],
-            'deposit_window' => [60, 86400], 'deposit_competitor_win' => [0, 86400], 'deposit_hold_minutes' => [1, 1440], 'deposit_max_age' => [3600, 172800]];
-        foreach ($ints as $k => [$lo, $hi]) {
+        // safe ranges only (VB_DEP_SAFE_RANGES): a setting can make matching stricter, never looser
+        foreach (array_keys(VB_DEP_SAFE_RANGES) as $k) {
             if (isset($_POST[$k]) && preg_match('/^\d{1,6}$/', (string) $_POST[$k])) {
-                vb_dep_set($pdo, $k, (string) max($lo, min($hi, (int) $_POST[$k])));
+                vb_dep_set($pdo, $k, (string) vb_dep_safe_int($k, $_POST[$k]));
             }
         }
         if (isset($_POST['ocr_min_conf']) && is_numeric($_POST['ocr_min_conf'])) {
-            vb_dep_set($pdo, 'ocr_min_conf', (string) max(0.0, min(1.0, (float) $_POST['ocr_min_conf'])));
+            vb_dep_set($pdo, 'ocr_min_conf', (string) vb_dep_ocr_min_conf(['ocr_min_conf' => $_POST['ocr_min_conf']]));
         }
         $ep = trim((string) ($_POST['ocr_endpoint'] ?? ''));
         $epBad = false;
@@ -138,14 +137,15 @@ $tok = (string) $s['deposit_api_token'];
         <option value="single" <?= $s['deposit_match_mode'] === 'single' ? 'selected' : '' ?>>فقط واریز، وقتی تنها یک نامزد باشد</option>
       </select></label><br>
       <?php foreach (['deposit_tol' => 'تحمل زمان (ثانیه)', 'deposit_skew_before' => 'پیش از فاکتور (ثانیه)', 'deposit_future' => 'آینده (ثانیه)', 'deposit_margin' => 'فاصلهٔ لازم (ثانیه)', 'deposit_window' => 'پنجرهٔ فقط‌واریز (ثانیه)', 'deposit_competitor_win' => 'پنجرهٔ رقیب (ثانیه)', 'deposit_hold_minutes' => 'انتظار رسید (دقیقه)', 'deposit_max_age' => 'بیشترین عمر واریز (ثانیه)'] as $k => $lbl): ?>
-        <label><?= $h($lbl) ?>: <input type="number" name="<?= $h($k) ?>" value="<?= $h($s[$k]) ?>" dir="ltr" style="width:110px"></label><br>
+        <label><?= $h($lbl) ?>: <input type="number" name="<?= $h($k) ?>" min="<?= (int) VB_DEP_SAFE_RANGES[$k][0] ?>" max="<?= (int) VB_DEP_SAFE_RANGES[$k][1] ?>" value="<?= $h(vb_dep_safe_int($k, $s[$k])) ?>" dir="ltr" style="width:110px"> <small dir="ltr"><?= (int) VB_DEP_SAFE_RANGES[$k][0] ?>–<?= (int) VB_DEP_SAFE_RANGES[$k][1] ?></small></label><br>
       <?php endforeach; ?>
+      <p><small>امضای HMAC، بازهٔ زمانی ±۳۰۰ ثانیه، محدودیت نرخ، سقف حجم درخواست، جلوگیری از تکرار و قفل تأیید همیشه روشن‌اند و از این صفحه یا هیچ تنظیمی خاموش نمی‌شوند. عددهای بالا فقط می‌توانند تطبیق را سخت‌گیرتر کنند.</small></p>
       <hr>
       <label><input type="checkbox" name="ocr_enabled" value="1" <?= $on('ocr_enabled') ?>> خواندن خودکار رسید (OCR)</label><br>
       <label>نشانی chat/completions: <input type="url" name="ocr_endpoint" value="<?= $h($s['ocr_endpoint']) ?>" dir="ltr" style="width:340px"></label><br>
       <label>مدل: <input type="text" name="ocr_model" value="<?= $h($s['ocr_model']) ?>" dir="ltr"></label><br>
       <label>کلید (خالی = بدون تغییر<?= $s['ocr_key'] !== '' ? '، ذخیره شده' : '' ?>): <input type="password" name="ocr_key" value="" autocomplete="off" dir="ltr"></label><br>
-      <label>کمترین اطمینان: <input type="number" step="0.05" min="0" max="1" name="ocr_min_conf" value="<?= $h($s['ocr_min_conf']) ?>" dir="ltr" style="width:80px"></label><br>
+      <label>کمترین اطمینان: <input type="number" step="0.05" min="0.7" max="1" name="ocr_min_conf" value="<?= $h($s['ocr_min_conf']) ?>" dir="ltr" style="width:80px"></label><br>
       <button class="btn btn-primary" type="submit">ذخیره</button>
     </form>
     <hr>

@@ -23,6 +23,39 @@ const VB_DEP_RL_TOKEN = 120;
 const VB_DEP_LOOKBACK = 259200;          // invoices/deposits older than 3 days are never auto-matched
 const VB_DEP_PURCHASE_TYPES = ['getconfigafterpay', 'getextenduser', 'getextravolumeuser', 'getextratimeuser'];
 const VB_DEP_OCR_PER_HOUR = 6;
+/*
+ * Security protections are NOT settings: Bearer+HMAC, the ±300 s timestamp window, rate limits,
+ * the 16 KiB body limit, event-id replay, UNIQUE dedup_key, the claim lock and the U7 guard are
+ * constants / unconditional code. Only the feature switches (deposit_api_enabled, deposit_auto,
+ * deposit_shadow, ocr_enabled, legacy autoconfirmcart) can be turned off.
+ * Matcher settings may only be made STRICTER than the SPEC §4.4 defaults, never looser:
+ * [min, max, default] — skew_before/future/window can only shrink, margin/competitor_win only grow.
+ */
+const VB_DEP_SAFE_RANGES = [
+    'deposit_tol' => [120, 300, 180],            // SPEC §4.4: configurable 120..300
+    'deposit_skew_before' => [0, 60, 60],        // order binding (anti-replay): ≤ 60 s
+    'deposit_future' => [0, 120, 120],
+    'deposit_margin' => [90, 3600, 90],          // ambiguity margin: ≥ 90 s
+    'deposit_window' => [60, 1800, 1800],        // deposit-only window: ≤ 30 min
+    'deposit_competitor_win' => [900, 86400, 900], // competitor rule: ≥ 15 min, cannot be disabled
+    'deposit_hold_minutes' => [1, 1440, 30],
+    'deposit_max_age' => [3600, 172800, 86400],  // SPEC §1.7
+];
+const VB_DEP_OCR_MIN_CONF_FLOOR = 0.7;           // ocr_min_conf may be raised, never lowered below 0.7
+
+/** Setting value forced into its safe range (non-numeric ⇒ default). */
+function vb_dep_safe_int(string $name, $v): int
+{
+    [$lo, $hi, $def] = VB_DEP_SAFE_RANGES[$name];
+    $v = is_numeric($v) ? (int) $v : $def;
+    return max($lo, min($hi, $v));
+}
+
+function vb_dep_ocr_min_conf(array $s): float
+{
+    $v = is_numeric($s['ocr_min_conf'] ?? null) ? (float) $s['ocr_min_conf'] : VB_DEP_OCR_MIN_CONF_FLOOR;
+    return max(VB_DEP_OCR_MIN_CONF_FLOOR, min(1.0, $v));
+}
 
 /* ------------------------------------------------------------------ settings */
 
@@ -127,17 +160,13 @@ function vb_dep_on(array $s, string $name): bool
 /** Matcher configuration from settings + the shop's own cards (table card_number). */
 function vb_dep_cfg(array $s, array $shopLast4): array
 {
-    $clamp = function ($v, $lo, $hi, $def) {
-        $v = is_numeric($v) ? (int) $v : $def;
-        return max($lo, min($hi, $v));
-    };
     return array_merge(vp_default_cfg(), [
-        'tol' => $clamp($s['deposit_tol'] ?? 180, 120, 300, 180),
-        'skew_before' => $clamp($s['deposit_skew_before'] ?? 60, 0, 600, 60),
-        'future' => $clamp($s['deposit_future'] ?? 120, 0, 600, 120),
-        'margin' => $clamp($s['deposit_margin'] ?? 90, 0, 3600, 90),
-        'window' => $clamp($s['deposit_window'] ?? 1800, 60, 86400, 1800),
-        'competitor_win' => $clamp($s['deposit_competitor_win'] ?? 900, 0, 86400, 900),
+        'tol' => vb_dep_safe_int('deposit_tol', $s['deposit_tol'] ?? null),
+        'skew_before' => vb_dep_safe_int('deposit_skew_before', $s['deposit_skew_before'] ?? null),
+        'future' => vb_dep_safe_int('deposit_future', $s['deposit_future'] ?? null),
+        'margin' => vb_dep_safe_int('deposit_margin', $s['deposit_margin'] ?? null),
+        'window' => vb_dep_safe_int('deposit_window', $s['deposit_window'] ?? null),
+        'competitor_win' => vb_dep_safe_int('deposit_competitor_win', $s['deposit_competitor_win'] ?? null),
         'shop_last4' => array_values(array_unique($shopLast4)),
     ]);
 }
@@ -600,7 +629,7 @@ function vb_dep_invoice_view(array $row, array $s): array
         $j = json_decode((string) $row['receipt_json'], true);
         if (is_array($j) && isset($j['amount_rial'], $j['paid_at'])) {
             $conf = isset($j['confidence']) ? (float) $j['confidence'] : 1.0;
-            $minConf = is_numeric($s['ocr_min_conf'] ?? null) ? (float) $s['ocr_min_conf'] : 0.7;
+            $minConf = vb_dep_ocr_min_conf($s);
             if ($status === 'typed' || !empty($j['user_confirmed']) || $conf >= $minConf) {
                 $receipt = [
                     'amount_rial' => (int) $j['amount_rial'],
@@ -1391,7 +1420,7 @@ function vb_dep_expire_holds(PDO $pdo, int $now): int
     if (!vb_dep_on($s, 'deposit_auto')) {
         return 0;
     }
-    $hold = max(1, (int) $s['deposit_hold_minutes']) * 60;
+    $hold = vb_dep_safe_int('deposit_hold_minutes', $s['deposit_hold_minutes'] ?? null) * 60;
     $st = $pdo->prepare("SELECT id_order, review_reason FROM Payment_report WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting'
         AND receipt_status IN ('typed','ocr') AND receipt_ts IS NOT NULL AND receipt_ts <= ? LIMIT 50");
     $st->execute([$now - $hold]);
@@ -1745,7 +1774,7 @@ function vb_dep_process_ocr(PDO $pdo, array $row, int $now, callable $fetch, cal
         return $fail('normalize:' . $r['error']);
     }
     $r = vb_dep_resolve_receipt_unit($r, vb_dep_price_rial($row['price'] ?? 0), $oid);
-    $min = is_numeric($s['ocr_min_conf']) ? (float) $s['ocr_min_conf'] : 0.7;
+    $min = vb_dep_ocr_min_conf($s);
     if ($r['confidence'] < $min) {
         vb_dep_save_receipt($pdo, $oid, $r, 'ocr_confirm', $sha);
         if (!$shadow && function_exists('sendmessage')) {
