@@ -1,0 +1,193 @@
+<?php
+/**
+ * تأیید خودکار کارت‌به‌کارت با واریز — تنظیمات، QR اتصال ViraPay، آخرین واریزها و حالت سایه.
+ * فقط مدیر اصلی (administrator) می‌تواند تغییر دهد. کلیدها هرگز در فرم برگردانده نمی‌شوند.
+ */
+require_once __DIR__ . '/inc/config.php';
+require_auth();
+global $pdo, $domainhosts;
+if (!function_exists('vb_dep_settings')) {
+    require_once __DIR__ . '/../deposit.php';
+}
+$adminRow = db_fetch($pdo, "SELECT id_admin, rule FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
+$isOwner = $adminRow && (string) ($adminRow['rule'] ?? '') === 'administrator';
+if (!vb_dep_has_table($pdo, 'deposit_events')) {
+    vb_dep_migrate($pdo);
+}
+$h = function ($v) {
+    return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+};
+$qrSvg = null;
+$qrJson = null;
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_check_post();
+    $act = (string) ($_POST['action'] ?? '');
+    if (!$isOwner) {
+        flash('error', 'فقط مدیر اصلی می‌تواند این بخش را تغییر دهد.');
+        header('Location: deposit.php');
+        exit;
+    }
+    $s = vb_dep_settings($pdo, true);
+    if ($act === 'save') {
+        $onoff = function ($k) {
+            return !empty($_POST[$k]) ? 'on' : 'off';
+        };
+        $auto = $onoff('deposit_auto');
+        $legacy = db_fetch($pdo, "SELECT ValuePay FROM PaySetting WHERE NamePay = 'autoconfirmcart'");
+        if ($auto === 'on' && ($legacy['ValuePay'] ?? '') === 'onauto') {
+            flash('error', '«تأیید خودکار بدون بررسی» قدیمی روشن است؛ اول آن را از ربات خاموش کنید. این دو با هم روشن نمی‌شوند.');
+            header('Location: deposit.php');
+            exit;
+        }
+        vb_dep_set($pdo, 'deposit_api_enabled', $onoff('deposit_api_enabled'));
+        vb_dep_set($pdo, 'deposit_auto', $auto);
+        vb_dep_set($pdo, 'deposit_shadow', $onoff('deposit_shadow'));
+        vb_dep_set($pdo, 'ocr_enabled', $onoff('ocr_enabled'));
+        vb_dep_set($pdo, 'deposit_match_mode', ($_POST['deposit_match_mode'] ?? '') === 'single' ? 'single' : 'receipt');
+        // safe ranges only (VB_DEP_SAFE_RANGES): a setting can make matching stricter, never looser
+        foreach (array_keys(VB_DEP_SAFE_RANGES) as $k) {
+            if (isset($_POST[$k]) && preg_match('/^\d{1,6}$/', (string) $_POST[$k])) {
+                vb_dep_set($pdo, $k, (string) vb_dep_safe_int($k, $_POST[$k]));
+            }
+        }
+        if (isset($_POST['ocr_min_conf']) && is_numeric($_POST['ocr_min_conf'])) {
+            vb_dep_set($pdo, 'ocr_min_conf', (string) vb_dep_ocr_min_conf(['ocr_min_conf' => $_POST['ocr_min_conf']]));
+        }
+        $ep = trim((string) ($_POST['ocr_endpoint'] ?? ''));
+        $epBad = false;
+        if ($ep === '' || vision_endpoint_ok($ep)) {
+            vb_dep_set($pdo, 'ocr_endpoint', $ep);
+        } else {
+            $epBad = true;
+        }
+        vb_dep_set($pdo, 'ocr_model', substr(trim((string) ($_POST['ocr_model'] ?? '')), 0, 100));
+        $key = trim((string) ($_POST['ocr_key'] ?? ''));
+        if ($key !== '') {                         // empty = keep the stored key; it is never echoed back
+            vb_dep_set($pdo, 'ocr_key', $key);
+        }
+        if ($epBad) {
+            flash('error', 'تنظیمات ذخیره شد ولی نشانی OCR پذیرفته نشد: باید https و بدون نام کاربری/رمز باشد.');
+        } else {
+            flash('success', 'تنظیمات ذخیره شد.');
+        }
+    } elseif ($act === 'rotate_token' && !empty($_POST['confirm'])) {
+        vb_dep_set($pdo, 'deposit_api_token', vb_dep_new_token());
+        flash('success', 'توکن API عوض شد؛ QR جدید را در ViraPay اسکن کنید.');
+    } elseif ($act === 'rotate_secret' && !empty($_POST['confirm'])) {
+        vb_dep_set($pdo, 'deposit_sms_secret_prev', (string) $s['deposit_sms_secret']);
+        vb_dep_set($pdo, 'deposit_sms_secret_prev_until', (string) (time() + 86400));
+        vb_dep_set($pdo, 'deposit_sms_secret', vp1_new_secret());
+        flash('success', 'کلید پیامک عوض شد؛ کلید قبلی تا ۲۴ ساعت معتبر می‌ماند.');
+    } elseif ($act === 'show_qr') {
+        $payload = [
+            'v' => 1, 't' => 'viracard-dest', 'kind' => 'bot',
+            'store' => (string) $s['deposit_store_id'],
+            'secret' => (string) $s['deposit_sms_secret'],
+            'mac_len' => (int) $s['deposit_mac_len'] === 10 ? 10 : 8,
+            'name' => mb_substr((string) ($_POST['qr_name'] ?? 'ViraBot'), 0, 40, 'UTF-8'),
+            'api' => 'https://' . $domainhosts . '/deposit_api.php',
+        ];
+        if (!empty($_POST['include_token'])) {
+            $payload['token'] = (string) $s['deposit_api_token'];
+        }
+        $qrJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        try {
+            require_once __DIR__ . '/../vendor/autoload.php';
+            $renderer = new \BaconQrCode\Renderer\ImageRenderer(new \BaconQrCode\Renderer\RendererStyle\RendererStyle(320), new \BaconQrCode\Renderer\Image\SvgImageBackEnd());
+            $qrSvg = (new \BaconQrCode\Writer($renderer))->writeString($qrJson);
+        } catch (Throwable $e) {
+            error_log('deposit panel qr: ' . get_class($e));
+            $qrSvg = null;
+        }
+    }
+    if ($qrJson === null) {
+        header('Location: deposit.php');
+        exit;
+    }
+}
+
+$s = vb_dep_settings($pdo, true);
+$deps = db_fetchAll($pdo, "SELECT id, transport, rial, occurred_at, received_at, status, consumed_by, id_order FROM deposit_events ORDER BY id DESC LIMIT 30");
+$shadow = db_fetchAll($pdo, "SELECT d.id_order, d.deposit_id, d.outcome, d.reason, d.at, p.payment_Status, p.confirmed_by FROM deposit_shadow d LEFT JOIN Payment_report p ON p.id_order = d.id_order ORDER BY d.at DESC LIMIT 50");
+$pageTitle = 'تأیید خودکار با واریز';
+$activeNav = 'settings';
+include __DIR__ . '/inc/layout_head.php';
+$on = function ($k) use ($s) {
+    return vb_dep_on($s, $k) ? 'checked' : '';
+};
+$tok = (string) $s['deposit_api_token'];
+?>
+<div class="card fade-up" style="margin-top:14px">
+  <div class="card-head"><div class="card-title">🏦 تأیید خودکار کارت‌به‌کارت با واریز</div></div>
+  <div class="card-body">
+    <?php if ($m = get_flash('success')): ?><div class="alert alert-success"><?= $h($m) ?></div><?php endif; ?>
+    <?php if ($m = get_flash('error')): ?><div class="alert alert-danger"><?= $h($m) ?></div><?php endif; ?>
+    <p>نشانی API: <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php</code> · شناسهٔ فروشگاه: <code dir="ltr"><?= $h($s['deposit_store_id']) ?></code> · توکن: <code dir="ltr"><?= $h(substr($tok, 0, 9)) ?>…</code></p>
+    <?php if (!vb_dep_cron_healthy($s, time())): ?><div class="alert alert-danger">کران واریز در ۲ دقیقهٔ گذشته اجرا نشده است. این کران باید هر دقیقه اجرا شود (OCR رسید و تطبیق واریز با آن انجام می‌شود). یک بار پنل مدیریت ربات را باز کنید تا کران‌ها ثبت شوند، یا این خط را در crontab بگذارید: <code dir="ltr"><?= $h(vb_dep_cron_line((string) $domainhosts)) ?></code></div><?php endif; ?>
+    <p>تا آزمون‌های خط واقعی و حالت سایه (دست‌کم ۷ روز و ۳۰ پرداخت بدون خطا) تمام نشده، «تأیید خودکار» را روشن نکنید.</p>
+    <?php if ($isOwner): ?>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="save">
+      <label><input type="checkbox" name="deposit_api_enabled" value="1" <?= $on('deposit_api_enabled') ?>> دریافت واریز از ViraPay (API)</label><br>
+      <label><input type="checkbox" name="deposit_shadow" value="1" <?= $on('deposit_shadow') ?>> حالت سایه (فقط ثبت تصمیم، بدون تأیید)</label><br>
+      <label><input type="checkbox" name="deposit_auto" value="1" <?= $on('deposit_auto') ?>> تأیید خودکار</label><br>
+      <label>روش: <select name="deposit_match_mode">
+        <option value="receipt" <?= $s['deposit_match_mode'] !== 'single' ? 'selected' : '' ?>>رسید لازم است (پیشنهادی)</option>
+        <option value="single" <?= $s['deposit_match_mode'] === 'single' ? 'selected' : '' ?>>فقط واریز، وقتی تنها یک نامزد باشد</option>
+      </select></label><br>
+      <?php foreach (['deposit_tol' => 'تحمل زمان (ثانیه)', 'deposit_skew_before' => 'پیش از فاکتور (ثانیه)', 'deposit_future' => 'آینده (ثانیه)', 'deposit_margin' => 'فاصلهٔ لازم (ثانیه)', 'deposit_window' => 'پنجرهٔ فقط‌واریز (ثانیه)', 'deposit_competitor_win' => 'پنجرهٔ رقیب (ثانیه)', 'deposit_hold_minutes' => 'انتظار رسید (دقیقه)', 'deposit_max_age' => 'بیشترین عمر واریز (ثانیه)'] as $k => $lbl): ?>
+        <label><?= $h($lbl) ?>: <input type="number" name="<?= $h($k) ?>" min="<?= (int) VB_DEP_SAFE_RANGES[$k][0] ?>" max="<?= (int) VB_DEP_SAFE_RANGES[$k][1] ?>" value="<?= $h(vb_dep_safe_int($k, $s[$k])) ?>" dir="ltr" style="width:110px"> <small dir="ltr"><?= (int) VB_DEP_SAFE_RANGES[$k][0] ?>–<?= (int) VB_DEP_SAFE_RANGES[$k][1] ?></small></label><br>
+      <?php endforeach; ?>
+      <p><small>امضای HMAC، بازهٔ زمانی ±۳۰۰ ثانیه، محدودیت نرخ، سقف حجم درخواست، جلوگیری از تکرار و قفل تأیید همیشه روشن‌اند و از این صفحه یا هیچ تنظیمی خاموش نمی‌شوند. عددهای بالا فقط می‌توانند تطبیق را سخت‌گیرتر کنند.</small></p>
+      <hr>
+      <label><input type="checkbox" name="ocr_enabled" value="1" <?= $on('ocr_enabled') ?>> خواندن خودکار رسید (OCR)</label><br>
+      <label>نشانی chat/completions: <input type="url" name="ocr_endpoint" value="<?= $h($s['ocr_endpoint']) ?>" dir="ltr" style="width:340px"></label><br>
+      <label>مدل: <input type="text" name="ocr_model" value="<?= $h($s['ocr_model']) ?>" dir="ltr"></label><br>
+      <label>کلید (خالی = بدون تغییر<?= $s['ocr_key'] !== '' ? '، ذخیره شده' : '' ?>): <input type="password" name="ocr_key" value="" autocomplete="off" dir="ltr"></label><br>
+      <label>کمترین اطمینان: <input type="number" step="0.05" min="0.7" max="1" name="ocr_min_conf" value="<?= $h($s['ocr_min_conf']) ?>" dir="ltr" style="width:80px"></label><br>
+      <button class="btn btn-primary" type="submit">ذخیره</button>
+    </form>
+    <hr>
+    <form method="post" style="display:inline">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="show_qr">
+      <label>نام: <input type="text" name="qr_name" value="ViraBot" maxlength="40"></label>
+      <label><input type="checkbox" name="include_token" value="1" checked> شامل توکن API</label>
+      <button class="btn btn-ghost" type="submit">نمایش QR اتصال ViraPay</button>
+    </form>
+    <form method="post" style="display:inline" onsubmit="return confirm('توکن عوض شود؟ ViraPay باید دوباره اسکن کند.')">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="rotate_token"><input type="hidden" name="confirm" value="1">
+      <button class="btn btn-ghost" type="submit">بازتولید توکن</button>
+    </form>
+    <form method="post" style="display:inline" onsubmit="return confirm('کلید پیامک عوض شود؟ کلید قبلی ۲۴ ساعت معتبر می‌ماند.')">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="rotate_secret"><input type="hidden" name="confirm" value="1">
+      <button class="btn btn-ghost" type="submit">بازتولید کلید پیامک</button>
+    </form>
+    <?php endif; ?>
+    <?php if ($qrSvg !== null): ?>
+      <div style="margin-top:12px;background:#fff;display:inline-block;padding:8px"><?= $qrSvg ?></div>
+      <p>⚠️ این QR کلید محرمانه است: از آن عکس نگیرید و برای کسی نفرستید. با تازه کردن صفحه پنهان می‌شود.</p>
+    <?php elseif ($qrJson !== null): ?>
+      <p>ساخت QR ممکن نشد.</p>
+    <?php endif; ?>
+  </div>
+</div>
+
+<div class="card fade-up d1" style="margin-top:14px">
+  <div class="card-head"><div class="card-title">آخرین واریزها</div></div>
+  <div class="card-body"><table class="table"><thead><tr><th>#</th><th>زمان پیامک</th><th>مبلغ (ریال)</th><th>منبع</th><th>وضعیت</th><th>فاکتور</th></tr></thead><tbody>
+  <?php foreach ($deps as $d): ?>
+    <tr><td><?= (int) $d['id'] ?></td><td dir="ltr"><?= $h(vb_dep_fmt_time((int) $d['occurred_at'])) ?></td><td><?= number_format((int) $d['rial']) ?></td><td><?= $h($d['transport']) ?></td><td><?= $h($d['status'] . ($d['consumed_by'] ? ' / ' . $d['consumed_by'] : '')) ?></td><td dir="ltr"><?= $h($d['id_order'] ?? '') ?></td></tr>
+  <?php endforeach; ?>
+  </tbody></table></div>
+</div>
+
+<div class="card fade-up d2" style="margin-top:14px">
+  <div class="card-head"><div class="card-title">حالت سایه: تصمیم ربات در برابر تصمیم ادمین</div></div>
+  <div class="card-body"><table class="table"><thead><tr><th>فاکتور</th><th>تصمیم ربات</th><th>دلیل</th><th>واریز</th><th>وضعیت واقعی</th></tr></thead><tbody>
+  <?php foreach ($shadow as $r): ?>
+    <tr><td dir="ltr"><?= $h($r['id_order']) ?></td><td><?= $h($r['outcome']) ?></td><td><?= $h($r['reason']) ?></td><td><?= $h($r['deposit_id'] ?? '') ?></td><td><?= $h(($r['payment_Status'] ?? '') . ($r['confirmed_by'] ? ' / ' . $r['confirmed_by'] : '')) ?></td></tr>
+  <?php endforeach; ?>
+  </tbody></table></div>
+</div>
+<?php include __DIR__ . '/inc/layout_foot.php';

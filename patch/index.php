@@ -5051,6 +5051,10 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $payment_Status = "Unpaid";
         $Payment_Method = "cart to cart";
         $stmt->execute([$from_id, $randomString, $dateacc, $user['Processing_value'], $payment_Status, $Payment_Method, $invoice]);
+        // deposit matcher: creation time + last-4 of the card shown on THIS invoice (separate UPDATE, never blocks the sale)
+        if (function_exists('vb_dep_tag_invoice')) {
+            vb_dep_tag_invoice($pdo, $randomString, time(), (string) $card_number);
+        }
         deletemessage($from_id, $message_id);
         if ($setting['statuscopycart'] == "1") {
             $sendresidcart = json_encode([
@@ -5937,6 +5941,65 @@ if (preg_match('/Confirmpay_user_(\w+)_(\w+)/', $datain, $dataget)) {
     }
 }
 
+// --- تأیید خودکار با واریز: رسید تایپی، تأیید مقادیر خوانده‌شده، ارسال دوباره رسید (فقط وقتی deposit_auto روشن است) ---
+if (function_exists('vb_dep_settings') && $user['step'] == 'deposit_typed' && $text !== null && $text !== '' && !$photo) {
+    $oid = (string) $user['Processing_value'];
+    $pay = vb_dep_fetch_payment($pdo, $oid);
+    if (!$pay || (string) $pay['id_user'] !== (string) $from_id || $pay['payment_Status'] !== 'waiting') {
+        step('home', $from_id);
+        sendmessage($from_id, $textbotlang['extracted']['index_php']['transactionExpired'], $keyboard, 'HTML');
+        return;
+    }
+    $s_dep = vb_dep_settings($pdo);
+    $parsed = vb_dep_parse_typed((string) $text, $pay['price'], time(), (int) $s_dep['deposit_future']);
+    if (!$parsed['ok']) {
+        if (($pay['review_reason'] ?? '') !== 'typed_retry') {
+            $pdo->prepare("UPDATE Payment_report SET review_reason = 'typed_retry' WHERE id_order = ?")->execute([$oid]);
+            sendmessage($from_id, vb_dep_t('deposit_typed_bad') . "\n\n" . vb_dep_t('deposit_ask_typed'), null, 'HTML');
+            return;
+        }
+        step('home', $from_id);
+        $pdo->prepare("UPDATE Payment_report SET receipt_status = 'ocr_failed', review_reason = NULL WHERE id_order = ?")->execute([$oid]);
+        vb_dep_raise_review($pdo, $oid, 'typed_unreadable');
+        return;
+    }
+    step('home', $from_id);
+    if (($pay['review_reason'] ?? '') === 'typed_retry') {
+        $pdo->prepare("UPDATE Payment_report SET review_reason = NULL WHERE id_order = ?")->execute([$oid]);
+    }
+    vb_dep_save_receipt($pdo, $oid, $parsed['receipt'], 'typed');
+    $run = vb_dep_match_run($pdo, time());
+    $mine = $run['results'][$oid]['status'] ?? 'none';
+    if ($mine === 'none') {
+        sendmessage($from_id, vb_dep_t('deposit_user_hold'), $keyboard, 'HTML');
+    }
+    return;
+}
+if (function_exists('vb_dep_settings') && preg_match('/^vbdep_(ok|fix|resend)-([a-f0-9]{10})$/', (string) $datain, $m)) {
+    $pay = vb_dep_fetch_payment($pdo, $m[2]);
+    if (!$pay || (string) $pay['id_user'] !== (string) $from_id || $pay['payment_Status'] !== 'waiting') {
+        sendmessage($from_id, $textbotlang['extracted']['index_php']['transactionExpired'], null, 'HTML');
+        return;
+    }
+    if ($m[1] === 'ok') {
+        if (vb_dep_ocr_user_confirm($pdo, $m[2], $from_id)) {
+            Editmessagetext($from_id, $message_id, vb_dep_t('deposit_user_hold'), json_encode(['inline_keyboard' => []]));
+            vb_dep_match_run($pdo, time());
+        }
+    } elseif ($m[1] === 'fix') {
+        if ($pay['receipt_status'] === 'ocr_confirm') {
+            $pdo->prepare("UPDATE Payment_report SET receipt_status = 'none' WHERE id_order = ?")->execute([$m[2]]);
+            vb_dep_ask_typed($from_id, $m[2]);
+        }
+    } elseif (strpos((string) ($pay['review_reason'] ?? ''), 'retry1:') === 0 && $pay['receipt_status'] === 'rejected') {
+        deletemessage($from_id, $message_id);
+        sendmessage($from_id, $textbotlang['extracted']['index_php']['sendReceiptImage'], $backuser, 'HTML');
+        step('cart_to_cart_user', $from_id);
+        update("user", "Processing_value", $m[2], "id", $from_id);
+    }
+    return;
+}
+
 // --- مدیریت فاکتورهای پرداخت‌نشده توسط خود کاربر ---
 if (preg_match('/^cancel_unpaid_(.+)$/', (string) $datain, $m)) {
     $n = cancelUnpaidPayment($from_id, $m[1]);
@@ -5972,6 +6035,9 @@ if (preg_match('/^continue_unpaid_(.+)$/', (string) $datain, $m)) {
         return;
     }
     $card_number = $card_info['cardnumber'];
+    if (function_exists('vb_dep_tag_invoice')) {
+        vb_dep_tag_invoice($pdo, (string) $oid, null, (string) $card_number);   // the card shown now is the one to match
+    }
     $PaySettingname = $card_info['namecard'] ?? '';
     $valueprice = number_format($pay['price']);
     $replacements = [
@@ -6177,6 +6243,11 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
         sendmessage($from_id, $textbotlang['extracted']['index_php']['infoFetchErrorRestart'], $keyboard, 'HTML');
         return;
     }
+    // deposit_auto=on: the receipt is matched against bank deposits; admins are pulled in only on review (SPEC §3.6)
+    if (function_exists('vb_dep_receipt_flow_active') && vb_dep_receipt_flow_active($pdo, $PaymentReport)) {
+        vb_dep_on_receipt_photo($pdo, $PaymentReport, $from_id, (string) $photoid, time(), bot_date('Y/m/d H:i:s'));
+        return;
+    }
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
             [
@@ -6281,11 +6352,22 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
             'caption' => $caption,
             'parse_mode' => "HTML",
         ]);
-        sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
+        $noticeSent = sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
+        if (function_exists('vb_dep_store_notice')) {
+            vb_dep_store_notice($pdo, (string) $PaymentReport['id_order'], $id_admin, $noticeSent);
+        }
     }
     update("Payment_report", "payment_Status", "waiting", "id_order", $PaymentReport['id_order']);
     $dateacc = bot_date('Y/m/d H:i:s');
     update("Payment_report", "at_updated", $dateacc, "id_order", $PaymentReport['id_order']);
+    // shadow mode (SPEC §7.4): the old flow decides; the receipt is only queued for OCR so the matcher can log what it WOULD do
+    if (function_exists('vb_dep_settings') && !empty($PaymentReport['created_ts'])) {
+        $s_dep = vb_dep_settings($pdo);
+        if (vb_dep_on($s_dep, 'deposit_shadow') && vb_dep_on($s_dep, 'ocr_enabled') && trim((string) $s_dep['ocr_endpoint']) !== '') {
+            $pdo->prepare("UPDATE Payment_report SET receipt_file_id = ?, receipt_ts = ?, receipt_status = 'pending' WHERE id_order = ?")
+                ->execute([(string) $photoid, time(), (string) $PaymentReport['id_order']]);
+        }
+    }
 } elseif ($datain == "Discount") {
     $bakinfos = json_encode([
         'inline_keyboard' => [

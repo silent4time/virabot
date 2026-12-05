@@ -3272,17 +3272,19 @@ $cfgBody2 = preg_replace(
 } elseif ($text == $textbotlang['keyboard']['supportSection'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['users']['selectoption'], $supportcenter, 'HTML');
 } elseif (preg_match('/Confirm_pay_(\w+)/', $datain, $dataget) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
+    // 5.9 (deposit auto-confirm): one code path with the API/cron — vb_payment_confirm() claims the
+    // invoice first (paid) under virabot_payment_lock, then runs DirectPayment exactly once.
     $order_id = $dataget[1];
-    if (!virabot_payment_lock($order_id)) {
+    $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select", ['cache' => false]);
+    if ($Payment_report == false) {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'text' => $textbotlang['keyboard']['transactionDeleted'],
             'show_alert' => true,
             'cache_time' => 5,
         ));
         return;
     }
-    $Payment_report = select("Payment_report", "*", "id_order", $order_id, "select");
     $Confirm_pay = json_encode([
         'inline_keyboard' => [
             [
@@ -3293,7 +3295,18 @@ $cfgBody2 = preg_replace(
             ]
         ]
     ]);
-    if ($Payment_report == false) {
+    $confirmResult = vb_payment_confirm((string) $order_id, ['by' => 'admin', 'admin_id' => $from_id]);
+    $confirmCode = $confirmResult['code'] ?? '';
+    if ($confirmCode === 'busy') {
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        return;
+    }
+    if ($confirmCode === 'not_found') {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
             'text' => $textbotlang['keyboard']['transactionDeleted'],
@@ -3302,53 +3315,26 @@ $cfgBody2 = preg_replace(
         ));
         return;
     }
-    $sql = "SELECT * FROM Payment_report WHERE id_user = :id_user AND payment_Status != 'paid' AND payment_Status != 'Unpaid' AND payment_Status != 'expire' AND payment_Status != 'reject' AND  (id_invoice  LIKE CONCAT('%','getconfigafterpay', '%') OR id_invoice  LIKE CONCAT('%','getextenduser', '%') OR id_invoice  LIKE CONCAT('%','getextravolumeuser', '%') OR id_invoice  LIKE CONCAT('%','getextratimeuser', '%'))";
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute([':id_user' => $Payment_report['id_user']]);
-    $countpay = $stmt->rowCount();
-    $typepay = explode('|', $Payment_report['id_invoice']);
-    if ($countpay > 0 and !in_array($typepay[0], ['getconfigafterpay', 'getextenduser', 'getextravolumeuser', 'getextratimeuser'])) {
+    if ($confirmCode === 'blocked_pending_purchase') {
         sendmessage($from_id, $textbotlang['Admin']['adminphp']['msg_user_renew_buy'], null, 'HTML');
         return;
     }
-    $format_price_cart = number_format($Payment_report['price']);
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($Payment_report['payment_Status'] == "paid" || $Payment_report['payment_Status'] == "reject") {
+    if ($confirmCode === 'already_paid' || $confirmCode === 'rejected_state') {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
             'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
             'show_alert' => true,
             'cache_time' => 5,
         ));
-        $textconfrom = sprintf($textbotlang['Admin']['adminphp']['ok_user_admin_payment'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart);
+        $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select", ['cache' => false]);
+        $textconfrom = sprintf($textbotlang['Admin']['adminphp']['ok_user_admin_payment'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], number_format($Payment_report['price']));
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
-    $directPaymentResult = DirectPayment($order_id);
-    $pricecashback = select("PaySetting", "ValuePay", "NamePay", "chashbackcart", "select")['ValuePay'];
-    $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select", ['cache' => false]);
-    if ($pricecashback != "0" && $directPaymentResult !== false) {
-        $result = ($Payment_report['price'] * $pricecashback) / 100;
-        $Balance_confrim = intval($Balance_id['Balance']) + $result;
-        update("user", "Balance", $Balance_confrim, "id", $Balance_id['id']);
-        $pricecashback = number_format($pricecashback);
-        $text_report = sprintf($textbotlang['Admin']['adminphp']['msg_user_amount_sub'], $result);
-        sendmessage($Balance_id['id'], $text_report, null, 'HTML');
+    if ($confirmCode === 'fulfil_failed') {
+        sendmessage($from_id, vb_dep_t('deposit_fulfil_failed_admin', htmlspecialchars((string) $order_id), !empty($confirmResult['compensated']) ? vb_dep_t('deposit_fulfil_reverted') : vb_dep_t('deposit_fulfil_kept')), null, 'HTML');
+        return;
     }
-    $Payment_report['price'] = number_format($Payment_report['price']);
-    $text_report = sprintf($textbotlang['Admin']['adminphp']['msg_user_admin_payment'], $Payment_report['Payment_Method'], $from_id, $Payment_report['price'], $Payment_report['id_user'], $Balance_id['username'], $order_id);
-    if (strlen($setting['Channel_Report']) > 0) {
-        telegram('sendmessage', [
-            'chat_id' => $setting['Channel_Report'],
-            'message_thread_id' => $paymentreports,
-            'text' => $text_report,
-            'parse_mode' => "HTML"
-        ]);
-    }
-    update("Payment_report", "payment_Status", "paid", "id_order", $Payment_report['id_order']);
-    update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
-    update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
-    update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
 } elseif (preg_match('/reject_pay_(\w+)/', $datain, $datagetr) && ($adminrulecheck['rule'] == "administrator" || $adminrulecheck['rule'] == "Seller")) {
     $id_order = $datagetr[1];
     if (!virabot_payment_lock($id_order)) {
@@ -9204,6 +9190,11 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     ]);
     Editmessagetext($from_id, $message_id, $textbotlang['Admin']['adminphp']['btn_20'], $keyboardverify);
 } elseif ($datain == "offauto") {
+    // legacy «confirm without check» and the deposit auto-confirm must never be on together
+    if (function_exists('vb_dep_settings') && vb_dep_on(vb_dep_settings($pdo, true), 'deposit_auto')) {
+        sendmessage($from_id, vb_dep_t('deposit_toggle_conflict'), null, 'HTML');
+        return;
+    }
     update("PaySetting", "ValuePay", "onauto", "NamePay", "autoconfirmcart");
     $paymentverify = select("PaySetting", "ValuePay", "NamePay", "autoconfirmcart", "select")['ValuePay'];
     $keyboardverify = json_encode([

@@ -1383,6 +1383,17 @@ if ($check && $check->rowCount() != 0) {
 }
 // v5.7.0 panel sync tables (panel_accounts, panel_account_keys, sync_clients, sync_settings)
 try { if (function_exists('ps_migrate')) ps_migrate($pdo); } catch (Throwable $e) { error_log('ps_migrate: ' . $e->getMessage()); }
+// deposit auto-confirm (SPEC §3/App. D): tables, Payment_report columns, PaySetting rows — idempotent, all switches off
+try {
+    if (!function_exists('vb_dep_migrate') && is_file(__DIR__ . '/deposit.php')) {
+        require_once __DIR__ . '/deposit.php';
+    }
+    if (function_exists('vb_dep_migrate')) {
+        vb_dep_migrate($pdo);
+    }
+} catch (Throwable $e) {
+    error_log('vb_dep_migrate: ' . $e->getMessage());
+}
 telegram('setwebhook', [
     'url' => "https://$domainhosts/index.php"
 ]);

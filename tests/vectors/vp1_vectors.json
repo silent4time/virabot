@@ -1,0 +1,199 @@
+{
+ "secrets": {
+  "S0": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "S1": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+  "S2": "7QWERTYUIOPASDFGHJKLZXCVBNM234567QWERTYUIOPASDFGHJKL"
+ },
+ "vp1": [
+  {
+   "name": "legacy-primitive",
+   "secret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "store": "S1",
+   "rial": 1234500,
+   "ts": 1796450000,
+   "bank": "MEL",
+   "last4": "6037",
+   "nonce": "K3F7",
+   "mac_len": 8,
+   "key_hex": "4c7fd944214285248c1b2ac872bc3aa62942b1d6b9327e24e9dfb4c812102336",
+   "canonical": "VP1|S1|1234500|1796450000|MEL|6037|K3F7",
+   "mac": "X6OJBRTE",
+   "sms": "VP1 S1 1234500 1796450000 MEL 6037 K3F7 X6OJBRTE"
+  },
+  {
+   "name": "wc-store",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "rial": 2500000,
+   "ts": 1796450123,
+   "bank": "MLI",
+   "last4": "1234",
+   "nonce": "A2B3",
+   "mac_len": 8,
+   "key_hex": "90d746b7aed00427eb4434fc99e1ec40250a89791df07d134f9ad40cfe1ce89c",
+   "canonical": "VP1|W7K2|2500000|1796450123|MLI|1234|A2B3",
+   "mac": "U36BZZZV",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 U36BZZZV"
+  },
+  {
+   "name": "bot-store-no-last4",
+   "secret": "7QWERTYUIOPASDFGHJKLZXCVBNM234567QWERTYUIOPASDFGHJKL",
+   "store": "B9QX",
+   "rial": 500000,
+   "ts": 1796450999,
+   "bank": "SAM",
+   "last4": "",
+   "nonce": "ZZ77",
+   "mac_len": 8,
+   "key_hex": "e56bf1aced75c5e27e7d596f195325c6ffa60713b032541a0207bb58a932199f",
+   "canonical": "VP1|B9QX|500000|1796450999|SAM||ZZ77",
+   "mac": "6XTZO4ZA",
+   "sms": "VP1 B9QX 500000 1796450999 SAM - ZZ77 6XTZO4ZA"
+  },
+  {
+   "name": "bot-store-10char-mac",
+   "secret": "7QWERTYUIOPASDFGHJKLZXCVBNM234567QWERTYUIOPASDFGHJKL",
+   "store": "B9QX",
+   "rial": 12000000,
+   "ts": 1796451000,
+   "bank": "PAS",
+   "last4": "5678",
+   "nonce": "Q2W3",
+   "mac_len": 10,
+   "key_hex": "e56bf1aced75c5e27e7d596f195325c6ffa60713b032541a0207bb58a932199f",
+   "canonical": "VP1|B9QX|12000000|1796451000|PAS|5678|Q2W3",
+   "mac": "VPXFHUX3WJ",
+   "sms": "VP1 B9QX 12000000 1796451000 PAS 5678 Q2W3 VPXFHUX3WJ"
+  },
+  {
+   "name": "same-fields-other-secret",
+   "secret": "7QWERTYUIOPASDFGHJKLZXCVBNM234567QWERTYUIOPASDFGHJKL",
+   "store": "W7K2",
+   "rial": 2500000,
+   "ts": 1796450123,
+   "bank": "MLI",
+   "last4": "1234",
+   "nonce": "A2B3",
+   "mac_len": 8,
+   "key_hex": "e56bf1aced75c5e27e7d596f195325c6ffa60713b032541a0207bb58a932199f",
+   "canonical": "VP1|W7K2|2500000|1796450123|MLI|1234|A2B3",
+   "mac": "3QXYQ3TM",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 3QXYQ3TM"
+  }
+ ],
+ "verify_negative": [
+  {
+   "name": "bad-mac",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 AAAAAAAA",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "mac"
+  },
+  {
+   "name": "mac-too-short-downgrade",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 U36BZZ",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "format"
+  },
+  {
+   "name": "mac-len-mismatch-10-vs-8",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 U36BZZZVAK",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "mac_len"
+  },
+  {
+   "name": "wrong-store",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 U36BZZZV",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K3",
+   "now": 1796450200,
+   "expect": "store"
+  },
+  {
+   "name": "other-destination-secret",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 3QXYQ3TM",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "mac"
+  },
+  {
+   "name": "future-ts",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 U36BZZZV",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796449822,
+   "expect": "future"
+  },
+  {
+   "name": "stale-ts",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 U36BZZZV",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796536524,
+   "expect": "stale"
+  },
+  {
+   "name": "leading-zero-rial",
+   "sms": "VP1 W7K2 02500000 1796450123 MLI 1234 A2B3 U36BZZZV",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "format"
+  },
+  {
+   "name": "tampered-amount",
+   "sms": "VP1 W7K2 9500000 1796450123 MLI 1234 A2B3 U36BZZZV",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "mac"
+  }
+ ],
+ "verify_positive": [
+  {
+   "name": "persian-digits-lowercase-extra-spaces",
+   "sms": "  vp1  w7k2 ۲۵۰۰۰۰۰ ۱۷۹۶۴۵۰۱۲۳ mli ۱۲۳۴ a2b3  u36bzzzv ",
+   "secret": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "ok",
+   "dedup_key": "d:W7K2:2500000:1796450123"
+  },
+  {
+   "name": "previous-secret-grace",
+   "sms": "VP1 W7K2 2500000 1796450123 MLI 1234 A2B3 3QXYQ3TM",
+   "secret": [
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+    "7QWERTYUIOPASDFGHJKLZXCVBNM234567QWERTYUIOPASDFGHJKL"
+   ],
+   "store": "W7K2",
+   "now": 1796450200,
+   "expect": "ok",
+   "dedup_key": "d:W7K2:2500000:1796450123"
+  }
+ ],
+ "sign": [
+  {
+   "name": "viracard-existing-ping",
+   "token": "secret-token-value",
+   "timestamp": "1700000000",
+   "id": "abc123def4567890",
+   "body": "{\"event\":\"ping\"}",
+   "signature": "sha256=b21902ba8c3e26ed8b2fed3f72624ba085cf8f6e5f9a9d83c14bf925a647b669"
+  },
+  {
+   "name": "virabot-confirm_by_deposit",
+   "token": "vbdep_0123456789abcdef0123456789abcdef",
+   "timestamp": "1796450010",
+   "id": "f0e1d2c3b4a5968778695a4b3c2d1e0f",
+   "body": "{\"store\":\"B9QX\",\"transport\":\"https\",\"sms_id\":\"4821\",\"rial\":2000000,\"occurred_at\":1796450000,\"bank\":\"MEL\",\"sender\":\"Bank Mellat\",\"dest_last4\":\"6037\",\"tracking\":\"\"}",
+   "signature": "sha256=091a2b04df77800a81ffcc39e43e03b26deafe646b7f0b8f6516dda22881804c"
+  }
+ ]
+}
