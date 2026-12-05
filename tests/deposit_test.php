@@ -784,6 +784,108 @@ $cron = file_get_contents("$root/patch/cronbot/deposit_cron.php");
 check(strpos($cron, 'vb_dep_cron_heartbeat') < strpos($cron, "if (!\$auto && !\$shadow)") && strpos($cron, 'vb_dep_cron_lock($pdo)') !== false && strpos($cron, 'vb_dep_cron_ocr(') !== false, 'cron: heartbeat every run, OCR under a non-blocking lock + budget');
 check(strpos(file_get_contents("$root/panel/deposit.php"), 'vb_dep_cron_healthy($s, time())') !== false, 'panel warns when the cron has not run for > 150 s');
 
+// ---------------------------------------------------------------- 16) A2: legacy autoconfirmcart cron via vb_payment_confirm
+date_default_timezone_set('Asia/Tehran');
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$pdo->exec('DELETE FROM payment_admin_notices');
+$pdo->exec("INSERT OR IGNORE INTO PaySetting VALUES ('Exception_auto_cart','[\"404\"]')");
+$set('deposit_auto', 'off');
+$set('deposit_shadow', 'off');
+$LN = $T0 + 50000;
+$legSet = ['timeauto_not_verify' => '4', 'Channel_Report' => '-100777'];
+$addLeg = function (string $oid, string $user, string $toman, int $ageSec, string $method = 'cart to cart', ?string $bottype = null, string $status = 'waiting') use ($pdo, $LN) {
+    $pdo->prepare('INSERT INTO Payment_report (id_user,id_order,time,at_updated,price,Payment_Method,payment_Status,id_invoice,bottype,created_ts) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        ->execute([$user, $oid, '1405/09/14 10:00:00', date('Y/m/d H:i:s', $LN - $ageSec), $toman, $method, $status, '0|0', $bottype, $LN - $ageSec - 60]);
+    $pdo->prepare('INSERT OR IGNORE INTO user (id, username, Balance) VALUES (?,?,?)')->execute([$user, 'u' . $user, '0']);
+};
+$addLeg('L00000000a', '401', '100000', 600);
+$addLeg('L00000000b', '402', '110000', 120);                       // younger than timeauto_not_verify
+$addLeg('L00000000c', '403', '120000', 7200);                      // older than 1 h
+$addLeg('L00000000d', '404', '130000', 600);                       // user in Exception_auto_cart
+$addLeg('L00000000e', '405', '140000', 600, 'cart to cart', 'x');  // bottype set
+$addLeg('L00000000f', '406', '150000', 600, 'arze digital offline');
+$addLeg('L00000000g', '407', '160000', 600, 'cart to cart', null, 'Unpaid');
+$pdo->exec("UPDATE PaySetting SET ValuePay = 'offauto' WHERE NamePay = 'autoconfirmcart'");
+reset_calls();
+$GLOBAL_STATE_AT_DP = [];
+$DP_RESULT = null;
+$DP_SIDE = function ($oid) use ($pdo, &$GLOBAL_STATE_AT_DP) {
+    $r = vb_dep_fetch_payment($pdo, $oid);
+    $GLOBAL_STATE_AT_DP[$oid] = $r['payment_Status'] . '/' . $r['confirmed_by'];
+};
+check(vb_legacy_autoconfirm_run($pdo, $legSet, $LN) === [] && count($CALLS['dp']) === 0, 'autoconfirmcart=offauto (default) ⇒ legacy cron does nothing');
+$pdo->exec("UPDATE PaySetting SET ValuePay = 'onauto' WHERE NamePay = 'autoconfirmcart'");
+$set('deposit_auto', 'on');
+check(vb_legacy_autoconfirm_run($pdo, $legSet, $LN) === [] && count($CALLS['dp']) === 0, 'mutual exclusion: legacy cron refuses to run while deposit_auto is on');
+$set('deposit_auto', 'off');
+$depL = $addDep(1000000, $LN - 640);
+$res = vb_legacy_autoconfirm_run($pdo, $legSet, $LN);
+check(($res['L00000000a'] ?? '') === 'confirmed' && ($res['L00000000f'] ?? '') === 'confirmed', 'waiting cart-to-cart and arze-digital-offline receipts in the window ⇒ confirmed');
+check(!isset($res['L00000000b']) && !isset($res['L00000000c']) && !isset($res['L00000000e']) && !isset($res['L00000000g']) && $res['L00000000d'] === 'skip_exception', 'same selection as the old cron: window, bottype, waiting only, Exception_auto_cart');
+check(($GLOBAL_STATE_AT_DP['L00000000a'] ?? '') === 'paid/legacy_auto', 'claim (paid + confirmed_by=legacy_auto) committed BEFORE DirectPayment');
+check(count($CALLS['dp']) === 2 && $CALLS['dp'][0]['from_id'] === 0 && $CALLS['dp'][0]['message_id'] === 0, 'DirectPayment once per order, no chat context (U7)');
+check($st('L00000000a')['dec_not_confirmed'] === $textbotlang['hardcoded']['autoConfirmedByBot'], 'dec_not_confirmed keeps the old «تایید توسط ربات بدون بررسی» text');
+$repL = array_values(array_filter($CALLS['tg'], function ($c) {
+    return $c['m'] === 'sendmessage' && ($c['d']['chat_id'] ?? '') === '-100777';
+}));
+check(count($repL) === 2 && $repL[0]['d']['text'] === sprintf($textbotlang['hardcoded']['newPaymentAutoConfirm'], '401', '100000', 'cart to cart'), 'report channel gets the old newPaymentAutoConfirm line');
+check($depL > 0 && $depRow($depL)['status'] === 'consumed' && $depRow($depL)['consumed_by'] === 'legacy', 'a single matching SMS deposit is marked consumed_by=legacy (cannot pay another invoice)');
+reset_calls();
+$res2 = vb_legacy_autoconfirm_run($pdo, $legSet, $LN + 60);
+check(!isset($res2['L00000000a']) && count($CALLS['dp']) === 0, 'next minute: confirmed orders are no longer selected, no second DirectPayment');
+// overlapping cron run while DirectPayment is still running ⇒ claim fails, credited once
+$addLeg('L00000000h', '408', '170000', 600);
+reset_calls();
+$inner = null;
+$DP_SIDE = function ($oid) use ($pdo, $legSet, $LN, &$inner) {
+    if ($oid === 'L00000000h' && $inner === null) {
+        $inner = vb_payment_confirm('L00000000h', ['by' => 'legacy_auto']);
+    }
+};
+vb_legacy_autoconfirm_run($pdo, $legSet, $LN);
+check(($inner['code'] ?? '') === 'already_paid' && count($CALLS['dp']) === 1, 'overlapping run on the same order ⇒ already_paid, DirectPayment once');
+check(strpos($mysqlDdl, '$claim->rowCount() !== 1') !== false, 'claim checks affected rows');
+// fulfil failure, nothing moved ⇒ back to waiting, admin review, never retried by the cron
+$addLeg('L00000000i', '409', '180000', 600);
+reset_calls();
+$DP_SIDE = null;
+$DP_RESULT = false;
+$res = vb_legacy_autoconfirm_run($pdo, $legSet, $LN);
+$DP_RESULT = null;
+check(($res['L00000000i'] ?? '') === 'fulfil_failed' && $st('L00000000i')['payment_Status'] === 'waiting' && $st('L00000000i')['review_reason'] === 'fulfil_failed', 'DirectPayment false, no money moved ⇒ waiting again (old cron left it «paid»)');
+check(count(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '555' && strpos((string) $c['kb'], 'Confirm_pay_L00000000i') !== false;
+})) === 1, 'admins get one review with the ✅/❌ buttons');
+reset_calls();
+$res = vb_legacy_autoconfirm_run($pdo, $legSet, $LN + 60);
+check(($res['L00000000i'] ?? '') === 'skip_fulfil_failed' && count($CALLS['dp']) === 0, 'failed order is not retried every minute');
+// cashback with the old gift text
+$pdo->exec("UPDATE PaySetting SET ValuePay = '10' WHERE NamePay = 'chashbackcart'");
+$addLeg('L00000000j', '410', '100000', 600);
+reset_calls();
+vb_legacy_autoconfirm_run($pdo, $legSet, $LN);
+$gift = array_values(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '410';
+}));
+check((float) vb_dep_user_balance($pdo, '410') === 10000.0 && count($gift) === 1 && $gift[0]['text'] === sprintf($textbotlang['hardcoded']['giftDepositNotice'], 10000), 'cashback credited once with the old giftDepositNotice text');
+$pdo->exec("UPDATE PaySetting SET ValuePay = '0' WHERE NamePay = 'chashbackcart'");
+// pending purchase guard (same as admin ✅)
+$addLeg('L00000000k', '411', '90000', 60);   // renewal receipt still waiting, not yet in the cron window
+$pdo->exec("UPDATE Payment_report SET id_invoice = 'getextenduser|svc%x' WHERE id_order = 'L00000000k'");
+$addLeg('L00000000l', '411', '20000', 600);
+reset_calls();
+$res = vb_legacy_autoconfirm_run($pdo, $legSet, $LN);
+check(($res['L00000000l'] ?? '') === 'blocked_pending_purchase' && $st('L00000000l')['payment_Status'] === 'waiting', 'wallet top-up while a renewal waits ⇒ not auto-confirmed');
+check(vb_payment_confirm('L00000000g', ['by' => 'legacy_auto'])['code'] === 'rejected_state', 'legacy_auto never confirms a non-waiting (Unpaid) invoice');
+$pdo->exec("UPDATE PaySetting SET ValuePay = 'offauto' WHERE NamePay = 'autoconfirmcart'");
+$ccB = file_get_contents("$root/base/cronbot/croncard.php");
+$ccP = file_get_contents("$root/patch/cronbot/croncard.php");
+check($ccB === $ccP, 'patch/cronbot/croncard.php (installed last, overrides base) == base/cronbot/croncard.php');
+check(strpos($ccB, 'vb_legacy_autoconfirm_run($pdo, $setting, time())') !== false && strpos($ccB, '"payment_Status", "paid"') === false && strpos($ccB, 'DirectPayment(') === false, 'croncard.php: no direct «paid» update or DirectPayment, only the shared helper');
+check((bool) preg_match("/\\['autoconfirmcart', 'offauto'\\]/", $tbl), 'autoconfirmcart still defaults to offauto (table.php)');
+check(strpos(file_get_contents("$root/panel/deposit.php"), "=== 'onauto'") !== false, 'panel refuses deposit_auto while legacy onauto is set');
+
 // ---------------------------------------------------------------- 12) wiring in the real bot files (static)
 $idx = file_get_contents("$root/patch/index.php");
 $adm = file_get_contents("$root/patch/admin.php");

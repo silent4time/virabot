@@ -890,7 +890,8 @@ function vb_dep_fmt_time(int $ts): string
 /* ------------------------------------------------------------------ confirm (§3.5) */
 
 /**
- * One code path for admin ✅, the API and the cron.
+ * One code path for admin ✅, the API / deposit cron (by=auto) and the legacy autoconfirmcart cron
+ * (by=legacy_auto: no deposit, «waiting» cart-to-cart / arze-digital-offline receipts only).
  * Claim first (layer 3), consume the deposit in the same transaction (layer 2), then DirectPayment once.
  * @return array{ok:bool,code:string,direct:mixed}
  *   code: confirmed|busy|already_paid|rejected_state|blocked_pending_purchase|not_found|fulfil_failed|deposit_taken|bad_request
@@ -898,7 +899,9 @@ function vb_dep_fmt_time(int $ts): string
 function vb_payment_confirm(string $order_id, array $ctx): array
 {
     global $pdo, $textbotlang, $setting;
-    $by = ($ctx['by'] ?? 'admin') === 'auto' ? 'auto' : 'admin';
+    $by = in_array($ctx['by'] ?? 'admin', ['auto', 'legacy_auto'], true) ? (string) $ctx['by'] : 'admin';
+    $legacy = $by === 'legacy_auto';
+    $noChat = $by !== 'admin';                 // U7: cron/API have no Telegram/Bale message to edit
     $depositId = (int) ($ctx['deposit_id'] ?? 0);
     $res = function ($code, $direct = null, $extra = []) {
         return array_merge(['ok' => $code === 'confirmed', 'code' => $code, 'direct' => $direct], $extra);
@@ -923,6 +926,9 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     if ($by === 'auto' && (string) $row['Payment_Method'] !== 'cart to cart') {
         return $res('rejected_state');
     }
+    if ($legacy && ($st !== 'waiting' || !in_array((string) $row['Payment_Method'], ['cart to cart', 'arze digital offline'], true))) {
+        return $res('rejected_state');
+    }
     if (vb_dep_blocked_by_pending_purchase($pdo, $row)) {
         if ($by === 'auto') {
             vb_dep_raise_review($pdo, $order_id, 'blocked_pending_purchase');
@@ -940,7 +946,8 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     try {
         $allowed = $by === 'auto'
             ? "payment_Status IN ('Unpaid','waiting')"
-            : "(payment_Status IS NULL OR payment_Status NOT IN ('paid','reject'))"; // admin: same set as admin.php:3316
+            : ($legacy ? "payment_Status = 'waiting'"
+                : "(payment_Status IS NULL OR payment_Status NOT IN ('paid','reject'))"); // admin: same set as admin.php:3316
         $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', confirmed_by = ?, deposit_id = ? WHERE id_order = ? AND $allowed");
         $claim->execute([$by, $by === 'auto' ? $depositId : null, $order_id]);
         if ($claim->rowCount() !== 1) {
@@ -948,6 +955,9 @@ function vb_payment_confirm(string $order_id, array $ctx): array
                 $pdo->rollBack();
             }
             return $res('already_paid');
+        }
+        if ($legacy && isset($ctx['note'])) {
+            $pdo->prepare('UPDATE Payment_report SET dec_not_confirmed = ? WHERE id_order = ?')->execute([(string) $ctx['note'], $order_id]);
         }
         if ($by === 'auto') {
             $use = $pdo->prepare("UPDATE deposit_events SET status = 'consumed', consumed_by = 'auto', id_order = ? WHERE id = ? AND status = 'open'");
@@ -975,7 +985,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
 
     // ---- fulfil (U7: no Telegram/Bale message context for by=auto)
     $saved = [$GLOBALS['from_id'] ?? null, $GLOBALS['message_id'] ?? null, $GLOBALS['Confirm_pay'] ?? null];
-    if ($by === 'auto') {
+    if ($noChat) {
         $GLOBALS['from_id'] = 0;
         $GLOBALS['message_id'] = 0;
         $GLOBALS['Confirm_pay'] = null;
@@ -984,7 +994,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     try {
         $direct = DirectPayment($order_id, $image);
     } finally {
-        if ($by === 'auto') {
+        if ($noChat) {
             [$GLOBALS['from_id'], $GLOBALS['message_id'], $GLOBALS['Confirm_pay']] = $saved;
         }
     }
@@ -1017,8 +1027,8 @@ function vb_payment_confirm(string $order_id, array $ctx): array
             }
             $compensated = true;
         }
-        if ($by === 'auto') {
-            // a compensated invoice is never retried automatically (vb_dep_match_run skips review_reason=fulfil_failed)
+        if ($noChat) {
+            // a compensated invoice is never retried automatically (vb_dep_match_run and the legacy cron skip review_reason=fulfil_failed)
             vb_dep_raise_review($pdo, $order_id, 'fulfil_failed', ['force' => true]);
         } else {
             $pdo->prepare("UPDATE Payment_report SET review_reason = 'fulfil_failed' WHERE id_order = ?")->execute([$order_id]);
@@ -1039,7 +1049,8 @@ function vb_payment_confirm(string $order_id, array $ctx): array
         $bal = (int) vb_dep_user_balance($pdo, $row['id_user']);
         $pdo->prepare('UPDATE user SET Balance = ? WHERE id = ?')->execute([$bal + $gift, (string) $row['id_user']]);
         if (function_exists('sendmessage')) {
-            $tpl = $textbotlang['Admin']['adminphp']['msg_user_amount_sub'] ?? '🎁 %s';
+            $tpl = $legacy ? ($textbotlang['hardcoded']['giftDepositNotice'] ?? '🎁 %s')
+                : ($textbotlang['Admin']['adminphp']['msg_user_amount_sub'] ?? '🎁 %s');
             sendmessage($row['id_user'], sprintf($tpl, $gift), null, 'HTML');
         }
     }
@@ -1055,6 +1066,9 @@ function vb_payment_confirm(string $order_id, array $ctx): array
         if ($by === 'auto') {
             $dep = vb_dep_get_deposit($pdo, $depositId);
             $text = vb_dep_t('deposit_report_auto', htmlspecialchars($order_id), number_format((float) $row['price']), $depositId, $dep['transport'] ?? '-');
+        } elseif ($legacy) {
+            $tpl = $textbotlang['hardcoded']['newPaymentAutoConfirm'] ?? '%s %s %s';    // croncard.php:57 text
+            $text = sprintf($tpl, $row['id_user'], $row['price'], $row['Payment_Method']);
         } else {
             $uname = '';
             try {
@@ -1080,7 +1094,10 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     if ($by === 'auto') {
         vb_dep_close_notices($pdo, $order_id);
     } else {
-        vb_dep_consume_for_admin($pdo, $row, time());
+        if ($legacy) {
+            vb_dep_close_notices($pdo, $order_id);
+        }
+        vb_dep_consume_for_admin($pdo, $row, (int) ($ctx['now'] ?? time()), $legacy ? 'legacy' : 'admin');
     }
     if (function_exists('clearSelectCache')) {
         clearSelectCache('Payment_report');
@@ -1090,10 +1107,66 @@ function vb_payment_confirm(string $order_id, array $ctx): array
 }
 
 /**
+ * Legacy «تأیید خودکار بدون بررسی» (PaySetting autoconfirmcart = onauto, default offauto), run by
+ * cronbot/croncard.php every minute. Same selection as the old croncard.php:19-35 (waiting receipts,
+ * bottype NULL, at_updated older than setting.timeauto_not_verify minutes and younger than 1 h, users in
+ * Exception_auto_cart skipped) but each order goes through vb_payment_confirm(by=legacy_auto): claim
+ * with a conditional UPDATE (affected rows checked) BEFORE DirectPayment, never «paid» first.
+ * Never runs while the new deposit auto-confirm is on (mutual exclusion, also enforced in admin.php
+ * and panel/deposit.php). Orders whose fulfilment failed (review_reason=fulfil_failed) are left to an admin.
+ * @return array<string,string> id_order => result code (skipped ones: skip_*)
+ */
+function vb_legacy_autoconfirm_run(PDO $pdo, array $setting, int $now, ?callable $confirm = null): array
+{
+    global $textbotlang;
+    $get = function (string $name) use ($pdo) {
+        $q = $pdo->prepare('SELECT ValuePay FROM PaySetting WHERE NamePay = ?');
+        $q->execute([$name]);
+        $v = $q->fetchColumn();
+        return $v === false ? null : (string) $v;
+    };
+    if ($get('autoconfirmcart') !== 'onauto') {
+        return [];
+    }
+    if (vb_dep_has_table($pdo, 'PaySetting') && vb_dep_on(vb_dep_settings($pdo, true), 'deposit_auto')) {
+        error_log('croncard: autoconfirmcart ignored because deposit_auto is on');
+        return [];
+    }
+    $confirm = $confirm ?? 'vb_payment_confirm';
+    $exceptions = json_decode((string) $get('Exception_auto_cart'), true);
+    $exceptions = is_array($exceptions) ? array_map('strval', $exceptions) : [];
+    $wait = (int) ($setting['timeauto_not_verify'] ?? 0) * 60;
+    $st = $pdo->prepare("SELECT * FROM Payment_report WHERE payment_Status = 'waiting' AND (Payment_Method = 'cart to cart' OR Payment_Method = 'arze digital offline') AND bottype IS NULL");
+    $st->execute();
+    $out = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $oid = (string) $row['id_order'];
+        if ($row['at_updated'] === null || $row['at_updated'] === '') {
+            continue;
+        }
+        $age = $now - (int) strtotime((string) $row['at_updated']);
+        if ($age >= 3600 || $age <= $wait) {
+            continue;
+        }
+        if (in_array((string) $row['id_user'], $exceptions, true)) {
+            $out[$oid] = 'skip_exception';
+            continue;
+        }
+        if (($row['review_reason'] ?? '') === 'fulfil_failed') {
+            $out[$oid] = 'skip_fulfil_failed';
+            continue;
+        }
+        $r = $confirm($oid, ['by' => 'legacy_auto', 'now' => $now, 'note' => $textbotlang['hardcoded']['autoConfirmedByBot'] ?? 'auto']);
+        $out[$oid] = (string) ($r['code'] ?? 'error');
+    }
+    return $out;
+}
+
+/**
  * §3.6: admin pressed ✅ — if EXACTLY one open deposit of the same rial lies in the invoice
  * window it is marked consumed_by='admin' so it can never confirm another invoice. >1 ⇒ none.
  */
-function vb_dep_consume_for_admin(PDO $pdo, array $row, int $now): ?int
+function vb_dep_consume_for_admin(PDO $pdo, array $row, int $now, string $by = 'admin'): ?int
 {
     if (empty($row['created_ts']) || (string) $row['Payment_Method'] !== 'cart to cart' || !vb_dep_has_table($pdo, 'deposit_events')) {
         return null;
@@ -1107,8 +1180,8 @@ function vb_dep_consume_for_admin(PDO $pdo, array $row, int $now): ?int
         if (count($ids) !== 1) {
             return null;
         }
-        $up = $pdo->prepare("UPDATE deposit_events SET status = 'consumed', consumed_by = 'admin', id_order = ? WHERE id = ? AND status = 'open'");
-        $up->execute([(string) $row['id_order'], (int) $ids[0]]);
+        $up = $pdo->prepare("UPDATE deposit_events SET status = 'consumed', consumed_by = ?, id_order = ? WHERE id = ? AND status = 'open'");
+        $up->execute([$by, (string) $row['id_order'], (int) $ids[0]]);
         if ($up->rowCount() === 1) {
             $pdo->prepare('UPDATE Payment_report SET deposit_id = ? WHERE id_order = ?')->execute([(int) $ids[0], (string) $row['id_order']]);
             return (int) $ids[0];
