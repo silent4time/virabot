@@ -845,7 +845,7 @@ apply_patch_files() {
     fi
   fi
 
-  for f in botapi.php function.php index.php admin.php keyboard.php table.php Eylan.php apply_eylan_panels.php eylan_diag.php eylan_wg_diag.php Connectix.php apply_connectix_panels.php apply_fixes.php license_client.php version apply_branding.php ensure_webhook_secret.php panel_sync.php sync_api.php panels.php update_protocol.php update_channel.php; do
+  for f in botapi.php function.php index.php admin.php keyboard.php table.php Eylan.php apply_eylan_panels.php eylan_diag.php eylan_wg_diag.php Connectix.php apply_connectix_panels.php apply_fixes.php license_client.php version apply_branding.php ensure_webhook_secret.php panel_sync.php sync_api.php panels.php update_protocol.php update_channel.php deposit_api.php deposit.php vp1.php vp_match.php vision.php; do
     if [[ -f "${src_patch}/${f}" ]]; then
       cp -f "${src_patch}/${f}" "${target}/${f}"
     else
@@ -1520,7 +1520,7 @@ do_update() {
   rm -rf "${INSTALL_DIR}/update-server"
 
   info "Applying patch files..."
-  for f in botapi.php function.php index.php admin.php keyboard.php table.php Eylan.php apply_eylan_panels.php eylan_diag.php eylan_wg_diag.php Connectix.php apply_connectix_panels.php apply_fixes.php license_client.php version apply_branding.php ensure_webhook_secret.php panel_sync.php sync_api.php panels.php update_protocol.php update_channel.php; do
+  for f in botapi.php function.php index.php admin.php keyboard.php table.php Eylan.php apply_eylan_panels.php eylan_diag.php eylan_wg_diag.php Connectix.php apply_connectix_panels.php apply_fixes.php license_client.php version apply_branding.php ensure_webhook_secret.php panel_sync.php sync_api.php panels.php update_protocol.php update_channel.php deposit_api.php deposit.php vp1.php vp_match.php vision.php; do
     if [[ -f "${src_patch}/${f}" ]]; then
       cp -f "${src_patch}/${f}" "${INSTALL_DIR}/${f}"
       ok "  $f"

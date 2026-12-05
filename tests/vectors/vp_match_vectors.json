@@ -1,0 +1,1207 @@
+{
+ "cases": [
+  {
+   "name": "single-match",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450120,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450125,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "receipt-60s-before-invoice-ok",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796449940,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796449945,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "receipt-61s-before-invoice-rejected",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796449939,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796449945,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "rejected",
+     "reason": "before_invoice"
+    }
+   }
+  },
+  {
+   "name": "receipt-future-120-ok",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450420,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450420,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "receipt-future-121-rejected",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450421,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450420,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "rejected",
+     "reason": "future"
+    }
+   }
+  },
+  {
+   "name": "tolerance-180-ok",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450280,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "tolerance-181-none",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450281,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "none",
+     "reason": "no_deposit"
+    }
+   }
+  },
+  {
+   "name": "tolerance-configurable-300",
+   "now": 1796450500,
+   "cfg": {
+    "shop_last4": [
+     "6037"
+    ],
+    "tol": 300
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450400,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "amount-mismatch",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000010,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "rejected",
+     "reason": "amount_mismatch"
+    }
+   }
+  },
+  {
+   "name": "card-not-ours",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "9999",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "rejected",
+     "reason": "card_not_ours"
+    }
+   }
+  },
+  {
+   "name": "card-not-the-shown-one",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "1111",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "rejected",
+     "reason": "card_not_shown"
+    }
+   }
+  },
+  {
+   "name": "unreadable-dest-is-ok",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "deposit-for-other-card-excluded",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "1111",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "none",
+     "reason": "no_deposit"
+    }
+   }
+  },
+  {
+   "name": "consumed-deposit-ignored",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": true
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "none",
+     "reason": "no_deposit"
+    }
+   }
+  },
+  {
+   "name": "payer-last4-mismatch-excluded",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "1111",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "2222",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "none",
+     "reason": "no_deposit"
+    }
+   }
+  },
+  {
+   "name": "deposit-before-invoice-skew",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796449939,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "none",
+     "reason": "no_deposit"
+    }
+   }
+  },
+  {
+   "name": "two-same-amount-different-minutes-resolved",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450060,
+      "precision": "minute",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    },
+    {
+     "id": "B",
+     "amount_rial": 2000000,
+     "created_ts": 1796450030,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450180,
+      "precision": "minute",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450070,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    },
+    {
+     "key": "D2",
+     "rial": 2000000,
+     "ts": 1796450185,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    },
+    "B": {
+     "status": "matched",
+     "deposit": "D2"
+    }
+   }
+  },
+  {
+   "name": "two-same-amount-same-minute-ambiguous",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450060,
+      "precision": "minute",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    },
+    {
+     "id": "B",
+     "amount_rial": 2000000,
+     "created_ts": 1796450030,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450060,
+      "precision": "minute",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450070,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    },
+    {
+     "key": "D2",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "ambiguous",
+     "reason": "tie_deposits"
+    },
+    "B": {
+     "status": "ambiguous",
+     "reason": "tie_deposits"
+    }
+   }
+  },
+  {
+   "name": "tracking-breaks-the-tie-then-rounds-resolve-the-other",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": true,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450060,
+      "precision": "minute",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "ABC12345",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    },
+    {
+     "id": "B",
+     "amount_rial": 2000000,
+     "created_ts": 1796450030,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450060,
+      "precision": "minute",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450070,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "abc-12345",
+     "consumed": false
+    },
+    {
+     "key": "D2",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    },
+    "B": {
+     "status": "matched",
+     "deposit": "D2"
+    }
+   }
+  },
+  {
+   "name": "deposit-only-unique",
+   "now": 1796450700,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "Unpaid",
+     "shown_last4": "6037",
+     "receipt": null
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450600,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    }
+   }
+  },
+  {
+   "name": "deposit-only-two-open-equal-amount-ambiguous",
+   "now": 1796450700,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "Unpaid",
+     "shown_last4": "6037",
+     "receipt": null
+    },
+    {
+     "id": "B",
+     "amount_rial": 2000000,
+     "created_ts": 1796450100,
+     "state": "Unpaid",
+     "shown_last4": "6037",
+     "receipt": null
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450600,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "ambiguous",
+     "reason": "deposit_closer_to_other_invoice"
+    },
+    "B": {
+     "status": "ambiguous",
+     "reason": "competitor_without_receipt"
+    }
+   }
+  },
+  {
+   "name": "old-abandoned-unpaid-is-not-a-competitor",
+   "now": 1796450300,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "waiting",
+     "shown_last4": "6037",
+     "receipt": {
+      "amount_rial": 2000000,
+      "paid_at": 1796450100,
+      "precision": "second",
+      "dest_last4": "6037",
+      "payer_last4": "",
+      "tracking": "",
+      "source": "ocr",
+      "confidence": 0.9
+     }
+    },
+    {
+     "id": "OLD",
+     "amount_rial": 2000000,
+     "created_ts": 1796370000,
+     "state": "Unpaid",
+     "shown_last4": "6037",
+     "receipt": null
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796450100,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "matched",
+     "deposit": "D1"
+    },
+    "OLD": {
+     "status": "none"
+    }
+   }
+  },
+  {
+   "name": "deposit-only-window-expired",
+   "now": 1796451900,
+   "cfg": {
+    "shop_last4": [
+     "6037",
+     "1111"
+    ]
+   },
+   "rounds": false,
+   "invoices": [
+    {
+     "id": "A",
+     "amount_rial": 2000000,
+     "created_ts": 1796450000,
+     "state": "Unpaid",
+     "shown_last4": "6037",
+     "receipt": null
+    }
+   ],
+   "deposits": [
+    {
+     "key": "D1",
+     "rial": 2000000,
+     "ts": 1796451801,
+     "dest_last4": "6037",
+     "payer_last4": "",
+     "tracking": "",
+     "consumed": false
+    }
+   ],
+   "expect": {
+    "A": {
+     "status": "none",
+     "reason": "no_receipt"
+    }
+   }
+  }
+ ],
+ "paid_at": [
+  {
+   "date": "1405/09/14",
+   "time": "12:01",
+   "expect": {
+    "paid_at": 1796459460,
+    "precision": "minute"
+   }
+  },
+  {
+   "date": "۱۴۰۵/۰۹/۱۴",
+   "time": "۱۲:۰۱",
+   "expect": {
+    "paid_at": 1796459460,
+    "precision": "minute"
+   }
+  },
+  {
+   "date": "2026-12-05",
+   "time": "12:01:30",
+   "expect": {
+    "paid_at": 1796459490,
+    "precision": "second"
+   }
+  },
+  {
+   "date": "1405/13/01",
+   "time": "12:01",
+   "expect": null
+  },
+  {
+   "date": "1405/09/14",
+   "time": "25:00",
+   "expect": null
+  }
+ ]
+}

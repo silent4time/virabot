@@ -1,0 +1,634 @@
+<?php
+/**
+ * Deposit auto-confirm (SPEC viracard-sms-panels §3/§4/App. D) — offline tests, SQLite in memory.
+ * No network, no real keys: tokens are generated here or come from the public SPEC vectors.
+ */
+declare(strict_types=1);
+
+$fail = 0;
+$pass = 0;
+function check(bool $ok, string $name): void
+{
+    global $fail, $pass;
+    if ($ok) {
+        $pass++;
+        echo "ok  $name\n";
+        return;
+    }
+    $fail++;
+    echo "FAIL $name\n";
+}
+
+// ---------------------------------------------------------------- bot stubs (record every call)
+$CALLS = ['dp' => [], 'send' => [], 'tg' => [], 'edit' => [], 'step' => [], 'del' => []];
+$LOCK_OK = true;
+$DP_RESULT = null;          // value DirectPayment returns
+$DP_SIDE = null;            // callable run inside DirectPayment
+function virabot_payment_lock($order_id, $timeout = 10)
+{
+    return $GLOBALS['LOCK_OK'];
+}
+function DirectPayment($order_id, $image = 'images.jpg')
+{
+    global $CALLS, $from_id, $message_id;
+    $CALLS['dp'][] = ['order' => $order_id, 'from_id' => $from_id, 'message_id' => $message_id];
+    if (is_callable($GLOBALS['DP_SIDE'])) {
+        ($GLOBALS['DP_SIDE'])($order_id);
+    }
+    return $GLOBALS['DP_RESULT'];
+}
+function sendmessage($chat_id, $text, $keyboard, $parse_mode, $bot_token = null)
+{
+    $GLOBALS['CALLS']['send'][] = ['chat' => (string) $chat_id, 'text' => $text, 'kb' => $keyboard];
+    return ['ok' => true, 'result' => ['message_id' => 1000 + count($GLOBALS['CALLS']['send'])]];
+}
+function telegram($method, $datas = [], $token = null, $force = null)
+{
+    $GLOBALS['CALLS']['tg'][] = ['m' => $method, 'd' => $datas];
+    return ['ok' => true];
+}
+function Editmessagetext($chat_id, $message_id, $text, $keyboard, $parse_mode = 'HTML')
+{
+    $GLOBALS['CALLS']['edit'][] = ['chat' => (string) $chat_id, 'mid' => $message_id, 'text' => $text, 'kb' => $keyboard];
+    return ['ok' => true];
+}
+function step($step, $from_id)
+{
+    $GLOBALS['CALLS']['step'][] = [$step, (string) $from_id];
+}
+function update($table, $field, $value, $wf = null, $wv = null)
+{
+    global $pdo;
+    $pdo->prepare("UPDATE $table SET $field = ? WHERE $wf = ?")->execute([$value, $wv]);
+}
+function deletemessage($c, $m)
+{
+    $GLOBALS['CALLS']['del'][] = [$c, $m];
+}
+function reset_calls(): void
+{
+    $GLOBALS['CALLS'] = ['dp' => [], 'send' => [], 'tg' => [], 'edit' => [], 'step' => [], 'del' => []];
+}
+
+require_once dirname(__DIR__) . '/patch/deposit.php';
+
+$root = dirname(__DIR__);
+$textbotlang = require $root . '/patch/lang-fa.php';
+$setting = ['Channel_Report' => '-100777'];
+$from_id = '555';          // pretend we are inside an admin callback
+$message_id = 77;
+$Confirm_pay = '{"kb":1}';
+
+// ---------------------------------------------------------------- 0) shared files are byte-identical to the SPEC (App. G)
+$pins = [
+    'patch/vp1.php' => '9f5e0d084a817a9da153903d4ae9a9c2b5629d9e986522622b3f7577f6869659',
+    'patch/vp_match.php' => '6c4a5ae2abd23f71d1f300b12edb61aa58f8bb2fe6664927bfb3ddda805b1855',
+    'tests/vectors/vp1_vectors.json' => '18756ea81fc7552ea06f959d3eabdcab47c2ecdcb06f079859f5653fc29bfe90',
+    'tests/vectors/vp_match_vectors.json' => '0573dc13e6cbff3029cb24a43ab5162a31b48771e97c29f25b0cc6940e5be49a',
+];
+foreach ($pins as $f => $sha) {
+    check(hash_file('sha256', "$root/$f") === $sha, "SHA-256 pin $f");
+}
+$mv = json_decode(file_get_contents("$root/tests/vectors/vp_match_vectors.json"), true);
+foreach ($mv['cases'] as $c) {
+    $res = !empty($c['rounds']) ? vp_match_rounds($c['invoices'], $c['deposits'], $c['cfg'], $c['now']) : vp_match_all($c['invoices'], $c['deposits'], $c['cfg'], $c['now']);
+    $ok = true;
+    foreach ($c['expect'] as $id => $exp) {
+        foreach ($exp as $k => $val) {
+            $ok = $ok && isset($res[$id][$k]) && $res[$id][$k] === $val;
+        }
+    }
+    check($ok, 'matcher vector ' . $c['name']);
+}
+foreach ($mv['paid_at'] as $p) {
+    check(vp_receipt_paid_at($p['date'], $p['time']) === $p['expect'], 'paid_at vector ' . $p['date'] . ' ' . $p['time']);
+}
+
+// ---------------------------------------------------------------- 1) HMAC / auth / timestamp window (§3.2)
+$v1 = json_decode(file_get_contents("$root/tests/vectors/vp1_vectors.json"), true);
+foreach ($v1['sign'] as $sv) {
+    $hd = ['Authorization' => 'Bearer ' . $sv['token'], 'X-ViraPay-Timestamp' => $sv['timestamp'], 'X-ViraPay-Id' => $sv['id'], 'X-ViraPay-Signature' => $sv['signature']];
+    $r = vb_dep_verify_request($hd, $sv['body'], $sv['token'], (int) $sv['timestamp']);
+    check($r['ok'] && $r['id'] === $sv['id'], 'SPEC sign vector verifies: ' . $sv['name']);
+}
+$tok = vb_dep_new_token();
+check((bool) preg_match('/^vbdep_[0-9a-f]{32}$/', $tok), 'generated token is vbdep_ + 32 hex');
+$now = 1796450010;
+$mk = function (string $body, array $over = []) use ($tok, $now) {
+    $ts = (string) ($over['ts'] ?? $now);
+    $id = $over['id'] ?? 'f0e1d2c3b4a5968778695a4b3c2d1e0f';
+    $h = [
+        'authorization' => 'Bearer ' . ($over['bearer'] ?? $tok),
+        'x-virapay-timestamp' => $ts,
+        'x-virapay-id' => $id,
+        'x-virapay-signature' => $over['sig'] ?? ('sha256=' . hash_hmac('sha256', $ts . '.' . $id . '.' . $body, $tok)),
+    ];
+    return $h;
+};
+$body = '{"store":"B9QX","transport":"https","sms_id":"1","rial":2000000,"occurred_at":1796450000}';
+check(vb_dep_verify_request($mk($body), $body, $tok, $now)['ok'], 'valid request passes (headers case-insensitive)');
+check(vb_dep_verify_request($mk($body), $body, 'short', $now)['reason'] === 'notoken', 'token shorter than 16 ⇒ notoken');
+check(vb_dep_verify_request($mk($body, ['bearer' => vb_dep_new_token()]), $body, $tok, $now)['reason'] === 'bearer', 'wrong bearer ⇒ bearer');
+$h = $mk($body);
+unset($h['authorization']);
+check(vb_dep_verify_request($h, $body, $tok, $now)['reason'] === 'bearer', 'missing Authorization ⇒ bearer');
+check(vb_dep_verify_request($mk($body, ['ts' => '17964500']), $body, $tok, $now)['reason'] === 'time', '8-digit timestamp ⇒ time');
+check(vb_dep_verify_request($mk($body, ['id' => 'short-id!']), $body, $tok, $now)['reason'] === 'id', 'bad event id ⇒ id');
+check(vb_dep_verify_request($mk($body, ['ts' => $now - 300]), $body, $tok, $now)['ok'], 'skew exactly 300 s accepted');
+check(vb_dep_verify_request($mk($body, ['ts' => $now - 301]), $body, $tok, $now)['reason'] === 'skew', 'skew 301 s (past) ⇒ skew');
+check(vb_dep_verify_request($mk($body, ['ts' => $now + 301]), $body, $tok, $now)['reason'] === 'skew', 'skew 301 s (future) ⇒ skew');
+check(vb_dep_verify_request($mk($body), $body . ' ', $tok, $now)['reason'] === 'signature', 'one extra byte in raw body ⇒ signature');
+check(vb_dep_verify_request($mk($body), str_replace('2000000', '2000001', $body), $tok, $now)['reason'] === 'signature', 'tampered amount ⇒ signature');
+check(vb_dep_verify_request($mk($body, ['sig' => 'sha256=' . str_repeat('0', 64)]), $body, $tok, $now)['reason'] === 'signature', 'zero signature ⇒ signature');
+$api = file_get_contents("$root/patch/deposit_api.php");
+check(strpos($api, 'http_response_code(503);') < strpos($api, "require_once __DIR__ . '/config.php'"), 'API sets 503 before config.php can die (never a 2xx on DB failure)');
+check(strpos($api, 'vb_dep_verify_request') < strpos($api, 'json_decode($raw'), 'signature verified before JSON decode');
+check(strpos($api, "if (\$code === 200) {\n        vb_dep_event_record") !== false, 'event id recorded only after the deposit is durable');
+
+// ---------------------------------------------------------------- DB fixture
+$pdo = new PDO('sqlite::memory:');
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$pdo->exec('CREATE TABLE Payment_report (id INTEGER PRIMARY KEY AUTOINCREMENT, id_user TEXT, id_order TEXT, time TEXT, at_updated TEXT, price TEXT, dec_not_confirmed TEXT, Payment_Method TEXT, payment_Status TEXT, bottype TEXT, message_id INT, remind_sent TEXT, id_invoice TEXT)');
+$pdo->exec('CREATE TABLE PaySetting (NamePay TEXT PRIMARY KEY, ValuePay TEXT NOT NULL)');
+$pdo->exec("INSERT INTO PaySetting VALUES ('chashbackcart','0'),('autoconfirmcart','offauto')");
+$pdo->exec('CREATE TABLE user (id TEXT PRIMARY KEY, username TEXT, Balance TEXT, step TEXT, Processing_value TEXT, Processing_value_one TEXT, Processing_value_tow TEXT, Processing_value_four TEXT)');
+$pdo->exec('CREATE TABLE admin (id_admin TEXT, rule TEXT)');
+$pdo->exec("INSERT INTO admin VALUES ('555','administrator'),('556','support'),('557','Seller')");
+$pdo->exec('CREATE TABLE card_number (cardnumber TEXT, namecard TEXT)');
+$pdo->exec("INSERT INTO card_number VALUES ('6037991234566037','A'),('6219861000001111','B')");
+$pdo->exec('CREATE TABLE topicid (idreport TEXT, report TEXT)');
+$pdo->exec("INSERT INTO topicid VALUES ('9','paymentreport')");
+$pdo->exec('CREATE TABLE service_other (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, value TEXT, id_user TEXT, type TEXT, status TEXT)');
+
+// ---------------------------------------------------------------- 2) idempotent migration (App. D)
+vb_dep_migrate($pdo);
+$s1 = vb_dep_settings($pdo, true);
+vb_dep_migrate($pdo);
+$s2 = vb_dep_settings($pdo, true);
+check($s1['deposit_api_token'] === $s2['deposit_api_token'] && $s1['deposit_sms_secret'] === $s2['deposit_sms_secret'] && $s1['deposit_store_id'] === $s2['deposit_store_id'], 'second migration keeps generated token/secret/store');
+check((bool) preg_match('/^vbdep_[0-9a-f]{32}$/', $s1['deposit_api_token']) && (bool) preg_match('/^[A-Z2-7]{52}$/', $s1['deposit_sms_secret']) && (bool) preg_match('/^B[A-Z2-7]{3}$/', $s1['deposit_store_id']), 'generated credentials have the SPEC formats');
+check($s1['deposit_api_enabled'] === 'off' && $s1['deposit_auto'] === 'off' && $s1['ocr_enabled'] === 'off' && $s1['deposit_match_mode'] === 'receipt', 'everything is OFF by default, mode receipt');
+$cols = array_column($pdo->query('PRAGMA table_info(Payment_report)')->fetchAll(), 'name');
+check(!array_diff(['created_ts', 'shown_last4', 'receipt_sha256', 'receipt_json', 'receipt_conf', 'receipt_status', 'deposit_id', 'confirmed_by', 'review_reason'], $cols), 'App. D.2 columns added to Payment_report');
+foreach (['deposit_events', 'deposit_api_events', 'deposit_rl', 'payment_admin_notices'] as $t) {
+    check(vb_dep_has_table($pdo, $t), "table $t exists");
+}
+$tbl = file_get_contents("$root/patch/table.php");
+check(strpos($tbl, 'vb_dep_migrate($pdo)') !== false, 'table.php runs the migration');
+$mysqlDdl = file_get_contents("$root/patch/deposit.php");
+check(strpos($mysqlDdl, 'CREATE TABLE IF NOT EXISTS deposit_events') !== false && strpos($mysqlDdl, 'UNIQUE KEY uq_dep (store, dedup_key)') !== false && strpos($mysqlDdl, 'INSERT IGNORE') !== false, 'MySQL DDL is CREATE IF NOT EXISTS + INSERT IGNORE (idempotent)');
+
+$STORE = $s1['deposit_store_id'];
+$T0 = 1796450000;
+$set = function (string $k, string $v) use ($pdo) {
+    vb_dep_set($pdo, $k, $v);
+};
+$addInv = function (string $oid, string $user, string $toman, string $status, ?int $created, string $shown = '6037', string $type = '', ?array $receipt = null, string $rstatus = '') use ($pdo) {
+    $pdo->prepare('INSERT INTO Payment_report (id_user,id_order,time,price,Payment_Method,payment_Status,id_invoice,created_ts,shown_last4,receipt_json,receipt_status,receipt_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        ->execute([$user, $oid, '1405/09/14 10:00:00', $toman, 'cart to cart', $status, $type === '' ? '0|0' : $type, $created, $shown, $receipt ? json_encode($receipt) : null, $rstatus !== '' ? $rstatus : null, $receipt ? $created + 60 : null]);
+    $pdo->prepare('INSERT OR IGNORE INTO user (id, username, Balance) VALUES (?,?,?)')->execute([$user, 'u' . $user, '0']);
+};
+$st = function (string $oid) use ($pdo) {
+    return vb_dep_fetch_payment($pdo, $oid);
+};
+$addDep = function (int $rial, int $ts, string $last4 = '6037', string $tracking = '') use ($pdo, $STORE, $T0) {
+    $r = vb_dep_store_deposit($pdo, $STORE, ['transport' => 'https', 'sms_id' => 'x' . $ts . $rial, 'rial' => $rial, 'occurred_at' => $ts, 'bank' => 'MEL', 'sender' => '', 'dest_last4' => $last4, 'payer_last4' => '', 'tracking' => $tracking], $ts + 5);
+    return $r['id'];
+};
+$depRow = function (int $id) use ($pdo) {
+    return vb_dep_get_deposit($pdo, $id);
+};
+$rc = function (int $rial, int $paidAt, string $last4 = '6037', string $prec = 'minute', string $tracking = '') {
+    return ['amount_rial' => $rial, 'paid_at' => $paidAt, 'precision' => $prec, 'dest_last4' => $last4, 'payer_last4' => '', 'tracking' => $tracking, 'source' => 'typed', 'confidence' => 1.0];
+};
+
+// ---------------------------------------------------------------- 3) rate limit + replay ids
+$ok = true;
+for ($i = 1; $i <= 60; $i++) {
+    $ok = $ok && vb_dep_rate_hit($pdo, 'ip:1.2.3.4', 60, $T0);
+}
+check($ok && !vb_dep_rate_hit($pdo, 'ip:1.2.3.4', 60, $T0), '61st request in the same minute ⇒ limited');
+check(vb_dep_rate_hit($pdo, 'ip:1.2.3.4', 60, $T0 + 60), 'next minute window allowed again');
+check(!vb_dep_event_seen($pdo, 'abcdefabcdefabcd', $T0), 'unknown event id not seen');
+vb_dep_event_record($pdo, 'abcdefabcdefabcd', $T0);
+check(vb_dep_event_seen($pdo, 'abcdefabcdefabcd', $T0 + 100), 'event id seen within 24 h ⇒ duplicate');
+check(!vb_dep_event_seen($pdo, 'abcdefabcdefabcd', $T0 + 86401), 'event id older than 24 h is forgotten');
+vb_dep_prune($pdo, $T0 + 90000);
+check((int) $pdo->query('SELECT COUNT(*) FROM deposit_api_events')->fetchColumn() === 0, 'prune removes old event ids');
+
+// ---------------------------------------------------------------- 4) body validation (§3.3)
+$good = ['store' => $STORE, 'transport' => 'https', 'sms_id' => '4821', 'rial' => 2000000, 'occurred_at' => $T0, 'bank' => 'MEL', 'sender' => 'Bank Mellat', 'dest_last4' => '6037', 'tracking' => ''];
+check(vb_dep_validate_deposit($good, $T0 + 10)['ok'], 'SPEC example body valid');
+$bad = function (array $over) use ($good, $T0) {
+    $r = vb_dep_validate_deposit(array_merge($good, $over), $T0 + 10);
+    return $r['ok'] ? 'ok' : $r['error'];
+};
+check($bad(['transport' => 'sms']) === 'field:transport', 'unknown transport');
+check($bad(['sms_id' => '']) === 'field:sms_id', 'https needs sms_id');
+check($bad(['transport' => 'vp1', 'sms_id' => '']) === 'ok', 'vp1 may omit sms_id');
+check($bad(['sms_id' => 'a b']) === 'field:sms_id', 'sms_id charset');
+check($bad(['rial' => '2000000']) === 'field:rial', 'rial must be a JSON integer');
+check($bad(['rial' => 2000000.0]) === 'field:rial', 'rial float rejected');
+check($bad(['rial' => 999]) === 'rial_range' && $bad(['rial' => 10000000000001]) === 'rial_range', 'rial range 1000..1e13');
+check($bad(['occurred_at' => $T0 + 10 + 301]) === 'time_range' && $bad(['occurred_at' => $T0 + 10 - 172801]) === 'time_range', 'occurred_at window now-2d..now+300');
+check($bad(['bank' => 'mel']) === 'field:bank', 'bank regex');
+check($bad(['sender' => str_repeat('ب', 41)]) === 'field:sender', 'sender ≤ 40 chars');
+check($bad(['dest_last4' => '603']) === 'field:dest_last4' && $bad(['payer_last4' => 'abcd']) === 'field:payer_last4', 'last4 must be 4 digits');
+check($bad(['id_order' => 'ZZZ']) === 'field:id_order' && $bad(['id_order' => 'a1b2c3d4e5']) === 'ok', 'id_order hint is bin2hex(random_bytes(5))');
+$m = vb_dep_validate_deposit(array_merge($good, ['sms_card_last4' => '1111', 'card_last4' => '9999']), $T0)['dep'];
+check($m['dest_last4'] === '1111', 'legacy sms_card_last4 wins over dest_last4; configured card_last4 ignored');
+check(vb_dep_validate_deposit(array_merge($good, ['tracking' => 'ab-12 34']), $T0)['dep']['tracking'] === 'AB1234', 'tracking normalized like vp_ref');
+
+// ---------------------------------------------------------------- 5) deposit idempotency (layer 2)
+$a = vb_dep_store_deposit($pdo, $STORE, vb_dep_validate_deposit($good, $T0)['dep'], $T0 + 5);
+$b = vb_dep_store_deposit($pdo, $STORE, vb_dep_validate_deposit(array_merge($good, ['sms_id' => 'other']), $T0)['dep'], $T0 + 6);
+$c = vb_dep_store_deposit($pdo, $STORE, vb_dep_validate_deposit(array_merge($good, ['transport' => 'vp1', 'sms_id' => 'vp1-x-ABCD']), $T0)['dep'], $T0 + 7);
+check(!$a['duplicate'] && $b['duplicate'] && $c['duplicate'] && $a['id'] === $b['id'] && $b['id'] === $c['id'], 'same store:rial:ts ⇒ one row (sms_id and transport not part of identity)');
+check($a['key'] === 'd:' . $STORE . ':2000000:' . $T0, 'dedup_key = d:<store>:<rial>:<ts>');
+$pdo->exec('DELETE FROM deposit_events');
+
+// ---------------------------------------------------------------- 6) vb_payment_confirm: claim + compensation (§3.4/§3.5)
+reset_calls();
+$addInv('aaaaaaaaa1', '42', '200000', 'waiting', $T0);
+$d1 = $addDep(2000000, $T0 + 120);
+$pdo->exec("INSERT INTO payment_admin_notices VALUES ('aaaaaaaaa1','555',501,'telegram'),('aaaaaaaaa1','557',502,'telegram')");
+$DP_RESULT = null;
+$r = vb_payment_confirm('aaaaaaaaa1', ['by' => 'auto', 'deposit_id' => $d1]);
+check($r['code'] === 'confirmed', 'auto confirm ⇒ confirmed');
+check($st('aaaaaaaaa1')['payment_Status'] === 'paid' && $st('aaaaaaaaa1')['confirmed_by'] === 'auto' && (int) $st('aaaaaaaaa1')['deposit_id'] === $d1, 'invoice claimed paid, confirmed_by=auto, deposit_id set');
+check($depRow($d1)['status'] === 'consumed' && $depRow($d1)['consumed_by'] === 'auto' && $depRow($d1)['id_order'] === 'aaaaaaaaa1', 'deposit consumed by this invoice');
+check(count($CALLS['dp']) === 1 && $CALLS['dp'][0]['from_id'] === 0 && $CALLS['dp'][0]['message_id'] === 0, 'U7: DirectPayment ran once with from_id = message_id = 0');
+check($from_id === '555' && $message_id === 77 && $Confirm_pay === '{"kb":1}', 'request globals restored after DirectPayment');
+$rep = array_values(array_filter($CALLS['tg'], function ($c) {
+    return $c['m'] === 'sendmessage' && ($c['d']['chat_id'] ?? '') === '-100777';
+}));
+check(count($rep) === 1 && strpos($rep[0]['d']['text'], 'تأیید خودکار') !== false && strpos($rep[0]['d']['text'], '#' . $d1) !== false && (int) $rep[0]['d']['message_thread_id'] === 9, 'one report-channel line «تأیید خودکار … واریز #id» in topic paymentreport');
+check(count($CALLS['edit']) === 2 && $CALLS['edit'][0]['kb'] === '{"inline_keyboard":[]}' && (int) $pdo->query("SELECT COUNT(*) FROM payment_admin_notices")->fetchColumn() === 0, 'stored admin notices edited to «خودکار تأیید شد» with an empty keyboard');
+$adminMsgs = array_filter($CALLS['send'], function ($c) {
+    return in_array($c['chat'], ['555', '557'], true);
+});
+check(count($adminMsgs) === 0, 'no per-order admin message on a normal auto-confirm');
+reset_calls();
+$r = vb_payment_confirm('aaaaaaaaa1', ['by' => 'auto', 'deposit_id' => $d1]);
+check($r['code'] === 'already_paid' && count($CALLS['dp']) === 0, 'second confirm ⇒ already_paid, DirectPayment not called again');
+$r = vb_payment_confirm('aaaaaaaaa1', ['by' => 'admin', 'admin_id' => '555']);
+check($r['code'] === 'already_paid' && count($CALLS['dp']) === 0, 'admin ✅ after auto ⇒ already_paid (credited once)');
+
+// the same deposit can never pay a second invoice
+$addInv('aaaaaaaaa2', '43', '200000', 'waiting', $T0);
+$r = vb_payment_confirm('aaaaaaaaa2', ['by' => 'auto', 'deposit_id' => $d1]);
+check($r['code'] === 'deposit_taken' && $st('aaaaaaaaa2')['payment_Status'] === 'waiting' && count($CALLS['dp']) === 0, 'consumed deposit ⇒ deposit_taken, invoice claim rolled back');
+check(vb_payment_confirm('aaaaaaaaa2', ['by' => 'auto'])['code'] === 'bad_request', 'auto without deposit_id ⇒ bad_request');
+
+$LOCK_OK = false;
+check(vb_payment_confirm('aaaaaaaaa2', ['by' => 'admin'])['code'] === 'busy', 'lock not acquired ⇒ busy');
+$LOCK_OK = true;
+check(vb_payment_confirm('nonexist00', ['by' => 'admin'])['code'] === 'not_found', 'unknown order ⇒ not_found');
+$addInv('rrrrrrrrr1', '44', '200000', 'reject', $T0);
+check(vb_payment_confirm('rrrrrrrrr1', ['by' => 'admin'])['code'] === 'rejected_state', 'rejected invoice ⇒ rejected_state');
+$addInv('eeeeeeeee1', '45', '200000', 'expire', $T0);
+$dE = $addDep(2000000, $T0 + 3000);
+check(vb_payment_confirm('eeeeeeeee1', ['by' => 'auto', 'deposit_id' => $dE])['code'] === 'rejected_state', 'auto never confirms an expired invoice');
+reset_calls();
+check(vb_payment_confirm('eeeeeeeee1', ['by' => 'admin', 'admin_id' => '555'])['code'] === 'confirmed' && count($CALLS['dp']) === 1, 'admin may still confirm an expired invoice (same as admin.php:3316)');
+check($depRow($dE)['status'] === 'consumed' && $depRow($dE)['consumed_by'] === 'admin', 'admin ✅ with exactly one same-amount open deposit ⇒ consumed_by=admin');
+
+// admin ✅ with two candidate deposits ⇒ none consumed
+$addInv('bbbbbbbbb1', '46', '300000', 'waiting', $T0);
+$x1 = $addDep(3000000, $T0 + 100);
+$x2 = $addDep(3000000, $T0 + 200);
+vb_payment_confirm('bbbbbbbbb1', ['by' => 'admin', 'admin_id' => '555']);
+check($depRow($x1)['status'] === 'open' && $depRow($x2)['status'] === 'open', 'admin ✅ with two same-amount deposits ⇒ none consumed');
+
+// blocked by a pending purchase (admin.php:3305 guard)
+$addInv('ccccccccc1', '47', '100000', 'waiting', $T0, '6037', 'getextenduser|svc%x');
+$addInv('ccccccccc2', '47', '50000', 'waiting', $T0, '6037', '0|0');
+reset_calls();
+$dB = $addDep(500000, $T0 + 60);
+$r = vb_payment_confirm('ccccccccc2', ['by' => 'auto', 'deposit_id' => $dB]);
+check($r['code'] === 'blocked_pending_purchase' && $st('ccccccccc2')['payment_Status'] === 'waiting' && $depRow($dB)['status'] === 'open', 'wallet top-up while a renewal waits ⇒ blocked_pending_purchase, nothing claimed');
+check($st('ccccccccc2')['review_reason'] === 'blocked_pending_purchase' && count(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '555' && strpos($c['text'], '⚠️ نیاز به بررسی دستی') === 0;
+})) === 1, 'blocked_pending_purchase raises one admin review with the ⚠️ first line');
+check(count(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '556';
+})) === 0, 'support admins never get the review');
+
+// fulfil failure with nothing moved ⇒ compensate (waiting + deposit open + review)
+$addInv('fffffffff1', '48', '400000', 'waiting', $T0);
+$dF = $addDep(4000000, $T0 + 30);
+reset_calls();
+$DP_RESULT = false;
+$r = vb_payment_confirm('fffffffff1', ['by' => 'auto', 'deposit_id' => $dF]);
+check($r['code'] === 'fulfil_failed' && $r['compensated'] === true, 'DirectPayment false, no money moved ⇒ fulfil_failed + compensated');
+check($st('fffffffff1')['payment_Status'] === 'waiting' && $st('fffffffff1')['confirmed_by'] === null && $depRow($dF)['status'] === 'open' && $depRow($dF)['id_order'] === null, 'compensation: invoice back to waiting, deposit open again');
+check($st('fffffffff1')['review_reason'] === 'fulfil_failed' && count(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '555' && strpos((string) $c['kb'], 'Confirm_pay_fffffffff1') !== false;
+})) === 1, 'compensation raises a review notice with the existing ✅/❌ buttons');
+
+// fulfil failure AFTER a wallet refund (function.php:1390-1406) ⇒ never compensate (would pay twice)
+$addInv('fffffffff2', '49', '400000', 'waiting', $T0 + 10);
+$dF2 = $addDep(4000000, $T0 + 40);
+$DP_SIDE = function ($oid) use ($pdo) {
+    $pdo->exec("UPDATE user SET Balance = '400000' WHERE id = '49'");
+};
+$r = vb_payment_confirm('fffffffff2', ['by' => 'auto', 'deposit_id' => $dF2]);
+check($r['code'] === 'fulfil_failed' && $r['compensated'] === false && $st('fffffffff2')['payment_Status'] === 'paid' && $depRow($dF2)['status'] === 'consumed', 'refund already credited ⇒ stays paid, deposit stays consumed');
+// renew still processing at nvpanel (function.php:1384-1386) ⇒ never compensate
+$pdo->exec("INSERT INTO service_other (username, value, id_user, type, status) VALUES ('svc9', '{\"code_product\":\"p\"}x9', '50', 'extend_user', 'unpaid')");
+$addInv('fffffffff3', '50', '700000', 'waiting', $T0 + 20, '6037', 'getextenduser|svc9%x9');
+$dF3 = $addDep(7000000, $T0 + 50);
+$DP_SIDE = function ($oid) use ($pdo) {
+    $pdo->exec("UPDATE service_other SET status = 'processing' WHERE username = 'svc9'");
+};
+$r = vb_payment_confirm('fffffffff3', ['by' => 'auto', 'deposit_id' => $dF3]);
+check($r['code'] === 'fulfil_failed' && $r['compensated'] === false && $st('fffffffff3')['payment_Status'] === 'paid', 'renew still processing ⇒ not compensated');
+$DP_SIDE = null;
+$DP_RESULT = null;
+
+// cashback (chashbackcart) like admin.php:3328
+$pdo->exec("UPDATE PaySetting SET ValuePay = '10' WHERE NamePay = 'chashbackcart'");
+$addInv('ggggggggg1', '51', '100000', 'waiting', $T0);
+$dG = $addDep(1000000, $T0 + 70);
+vb_payment_confirm('ggggggggg1', ['by' => 'auto', 'deposit_id' => $dG]);
+check((float) vb_dep_user_balance($pdo, '51') === 10000.0, 'cashback 10% credited once after confirm');
+$pdo->exec("UPDATE PaySetting SET ValuePay = '0' WHERE NamePay = 'chashbackcart'");
+
+// ---------------------------------------------------------------- 7) U7 guard in DirectPayment (patch/function.php)
+$fn = file_get_contents("$root/patch/function.php");
+$dpStart = strpos($fn, 'function DirectPayment(');
+$dpBody = substr($fn, $dpStart, strpos($fn, 'function plisio(') - $dpStart);
+check(substr_count($dpBody, 'Editmessagetext(') === 0 && substr_count($dpBody, 'vb_dp_edit_notice(') === 5, 'DirectPayment: all 5 admin-notice edits go through the guard');
+preg_match('/function vb_dp_edit_notice\(.*?\n}\n/s', $fn, $mm);
+eval(substr($mm[0], 0));
+reset_calls();
+vb_dp_edit_notice(0, 0, 't', null);
+vb_dp_edit_notice('555', 0, 't', null);
+vb_dp_edit_notice(0, 12, 't', null);
+check(count($CALLS['edit']) === 0, 'guard: no edit without chat id or message id');
+vb_dp_edit_notice('555', 12, 't', null);
+check(count($CALLS['edit']) === 1, 'guard: admin callback context still edits');
+
+// ---------------------------------------------------------------- 8) matcher integration (virabot-owned rules)
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$pdo->exec('DELETE FROM payment_admin_notices');
+$set('deposit_auto', 'on');
+$NOW = $T0 + 600;
+reset_calls();
+$CONF = [];
+$confirmSpy = function ($oid, $ctx) use (&$CONF) {
+    $CONF[] = [$oid, $ctx['deposit_id']];
+    return vb_payment_confirm($oid, $ctx);
+};
+// a) receipt + deposit ⇒ confirmed
+$addInv('m00000000a', '60', '200000', 'waiting', $T0, '6037', '', $rc(2000000, $T0 + 120), 'typed');
+$dA = $addDep(2000000, $T0 + 125);
+// b) receipt mode: deposit without a receipt never confirms
+$addInv('m00000000b', '61', '350000', 'Unpaid', $T0);
+$dBB = $addDep(3500000, $T0 + 90);
+// c) replay: deposit older than invoice − skew_before
+$addInv('m00000000c', '62', '450000', 'waiting', $T0 + 3000, '6037', '', $rc(4500000, $T0 + 3060), 'typed');
+$dC = $addDep(4500000, $T0 + 3000 - 61);
+// d) receipt dest card is not ours ⇒ customer told, one retry
+$addInv('m00000000d', '63', '550000', 'waiting', $T0, '6037', '', $rc(5500000, $T0 + 100, '9999'), 'typed');
+// e) low-confidence OCR (not confirmed by customer) is not evidence
+$addInv('m00000000e', '64', '650000', 'waiting', $T0, '6037', '', ['amount_rial' => 6500000, 'paid_at' => $T0 + 100, 'precision' => 'minute', 'dest_last4' => '6037', 'confidence' => 0.4, 'source' => 'ocr'], 'ocr');
+$dE2 = $addDep(6500000, $T0 + 110);
+$run = vb_dep_match_run($pdo, $NOW, ['confirm' => $confirmSpy]);
+check(($run['results']['m00000000a']['confirm'] ?? '') === 'confirmed' && $st('m00000000a')['payment_Status'] === 'paid', 'receipt + matching deposit ⇒ auto-confirmed');
+check($run['results']['m00000000b']['status'] === 'none' && $st('m00000000b')['payment_Status'] === 'Unpaid' && $depRow($dBB)['status'] === 'open', 'receipt mode: deposit alone never confirms');
+check($run['results']['m00000000c']['status'] !== 'matched' && $depRow($dC)['status'] === 'open', 'replayed old deposit cannot confirm a newer invoice (skew_before)');
+check($run['results']['m00000000d']['status'] === 'rejected' && $st('m00000000d')['review_reason'] === 'retry1:card_not_ours', 'precheck reject ⇒ retry marker');
+$cust = array_values(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '63';
+}));
+check(count($cust) === 1 && strpos((string) $cust[0]['kb'], 'vbdep_resend-m00000000d') !== false, 'customer gets the reason in Persian + one resend button');
+check($run['results']['m00000000e']['status'] === 'none' && $depRow($dE2)['status'] === 'open', 'OCR confidence below ocr_min_conf is never auto-confirmed');
+check(count($CONF) === 1, 'exactly one confirm in this run');
+// second rejection ⇒ admin review
+$pdo->exec("UPDATE Payment_report SET receipt_status = 'typed' WHERE id_order = 'm00000000d'");
+reset_calls();
+vb_dep_match_run($pdo, $NOW);
+check($st('m00000000d')['review_reason'] === 'card_not_ours' && count(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '555';
+})) === 1, 'second rejected receipt ⇒ admin review');
+// customer confirms the low-confidence values ⇒ evidence ⇒ confirmed
+check(vb_dep_ocr_user_confirm($pdo, 'm00000000e', '64') === false, 'user-confirm refused unless status ocr_confirm');
+$pdo->exec("UPDATE Payment_report SET receipt_status = 'ocr_confirm' WHERE id_order = 'm00000000e'");
+check(vb_dep_ocr_user_confirm($pdo, 'm00000000e', '99') === false, 'user-confirm refused for another user');
+check(vb_dep_ocr_user_confirm($pdo, 'm00000000e', '64') === true, 'owner confirms OCR values');
+$run = vb_dep_match_run($pdo, $NOW);
+check($st('m00000000e')['payment_Status'] === 'paid', 'confirmed OCR values ⇒ auto-confirmed');
+
+// f) two same-amount invoices, receipts in the same minute ⇒ ambiguous, nothing confirmed, both reviewed
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+reset_calls();
+$addInv('t00000000a', '70', '200000', 'waiting', $T0, '6037', '', $rc(2000000, $T0 + 120), 'typed');
+$addInv('t00000000b', '71', '200000', 'waiting', $T0 + 5, '6037', '', $rc(2000000, $T0 + 120), 'typed');
+$addDep(2000000, $T0 + 130);
+$addDep(2000000, $T0 + 140);
+$run = vb_dep_match_run($pdo, $NOW);
+check($run['results']['t00000000a']['status'] === 'ambiguous' && $run['results']['t00000000b']['status'] === 'ambiguous' && $st('t00000000a')['payment_Status'] === 'waiting' && $st('t00000000b')['payment_Status'] === 'waiting', 'same amount + same minute ⇒ both ambiguous, nothing auto-confirmed');
+$n1 = count($CALLS['send']);
+vb_dep_match_run($pdo, $NOW + 60);
+check(count($CALLS['send']) === $n1, 'ambiguous review is raised once, not every cron minute');
+// g) competitor invoice without receipt
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$addInv('k00000000a', '72', '200000', 'waiting', $T0, '6037', '', $rc(2000000, $T0 + 300), 'typed');
+$addInv('k00000000b', '73', '200000', 'Unpaid', $T0 + 200);
+$addDep(2000000, $T0 + 310);
+$run = vb_dep_match_run($pdo, $NOW);
+check($run['results']['k00000000a']['status'] === 'ambiguous' && $run['results']['k00000000a']['reason'] === 'competitor_without_receipt', 'open same-amount invoice without receipt ⇒ competitor_without_receipt');
+// h) tracking equality is strong evidence and wins
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$addInv('k00000000c', '74', '200000', 'waiting', $T0, '6037', '', $rc(2000000, $T0 + 300, '6037', 'minute', 'TR123'), 'typed');
+$addInv('k00000000d', '75', '200000', 'Unpaid', $T0 + 200);
+$addDep(2000000, $T0 + 310, '6037', 'TR123');
+$run = vb_dep_match_run($pdo, $NOW);
+check(($run['results']['k00000000c']['confirm'] ?? '') === 'confirmed', 'equal tracking number overrides the competitor rule');
+// i) single mode: deposit-only with one candidate
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$set('deposit_match_mode', 'single');
+$addInv('s00000000a', '76', '210000', 'Unpaid', $T0);
+$addDep(2100000, $T0 + 200);
+$run = vb_dep_match_run($pdo, $NOW);
+check(($run['results']['s00000000a']['confirm'] ?? '') === 'confirmed', 'single mode: one unambiguous deposit confirms without receipt');
+$set('deposit_match_mode', 'receipt');
+// j) a compensated invoice is never retried automatically
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$addInv('j00000000a', '77', '220000', 'waiting', $T0, '6037', '', $rc(2200000, $T0 + 120), 'typed');
+$pdo->exec("UPDATE Payment_report SET review_reason = 'fulfil_failed' WHERE id_order = 'j00000000a'");
+$addDep(2200000, $T0 + 125);
+reset_calls();
+$run = vb_dep_match_run($pdo, $NOW);
+check(($run['results']['j00000000a']['confirm'] ?? '') === 'skipped_fulfil_failed' && count($CALLS['dp']) === 0, 'fulfil_failed invoice is not retried by the matcher');
+// k) hold timeout ⇒ review no_deposit (once)
+$pdo->exec('DELETE FROM Payment_report');
+$addInv('h00000000a', '78', '230000', 'waiting', $T0, '6037', '', $rc(2300000, $T0 + 60), 'typed');
+reset_calls();
+check(vb_dep_expire_holds($pdo, $T0 + 60 + 29 * 60) === 0, 'receipt younger than deposit_hold_minutes stays on hold');
+check(vb_dep_expire_holds($pdo, $T0 + 60 + 31 * 60) === 1 && $st('h00000000a')['review_reason'] === 'no_deposit', 'hold timeout ⇒ admin review no_deposit');
+check(vb_dep_expire_holds($pdo, $T0 + 60 + 40 * 60) === 0, 'hold review raised only once');
+// l) off switches
+$set('deposit_auto', 'off');
+check(vb_dep_match_run($pdo, $NOW)['results'] === [], 'deposit_auto=off and shadow=off ⇒ matcher does nothing');
+// m) shadow mode logs, never confirms
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$set('deposit_shadow', 'on');
+$addInv('w00000000a', '79', '240000', 'waiting', $T0, '6037', '', $rc(2400000, $T0 + 120), 'typed');
+$dW = $addDep(2400000, $T0 + 130);
+reset_calls();
+vb_dep_match_run($pdo, $NOW);
+$sh = $pdo->query("SELECT * FROM deposit_shadow WHERE id_order = 'w00000000a'")->fetch();
+check($sh && $sh['outcome'] === 'matched' && (int) $sh['deposit_id'] === $dW && $st('w00000000a')['payment_Status'] === 'waiting' && count($CALLS['dp']) === 0 && count($CALLS['send']) === 0, 'shadow: decision logged, invoice untouched, nobody messaged');
+$set('deposit_shadow', 'off');
+
+// ---------------------------------------------------------------- 9) confirm_by_deposit end-to-end (no HTTP)
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$set('deposit_auto', 'on');
+$addInv('e2e0000001', '80', '200000', 'waiting', $T0, '6037', '', $rc(2000000, $T0 + 120), 'typed');
+$req = ['store' => $STORE, 'transport' => 'https', 'sms_id' => '4821', 'rial' => 2000000, 'occurred_at' => $T0 + 125, 'bank' => 'MEL', 'dest_last4' => '6037'];
+[$code, $out] = vb_dep_handle_confirm($pdo, $req, $NOW);
+check($code === 200 && $out['result'] === 'confirmed' && $out['id_order'] === 'e2e0000001' && is_int($out['deposit_id']), 'confirm_by_deposit ⇒ 200 confirmed with id_order');
+[$code, $out2] = vb_dep_handle_confirm($pdo, array_merge($req, ['transport' => 'vp1', 'sms_id' => 'vp1-' . $STORE . '-ABCD']), $NOW);
+check($code === 200 && $out2['result'] === 'duplicate' && $out2['deposit_id'] === $out['deposit_id'], 'same bank SMS via VP1 later ⇒ duplicate, same deposit_id');
+[$code, $out3] = vb_dep_handle_confirm($pdo, array_merge($req, ['occurred_at' => $T0 + 200, 'rial' => 2500000]), $NOW);
+check($out3['result'] === 'stored', 'no invoice for the amount ⇒ stored (kept in the pool)');
+[$code, $out4] = vb_dep_handle_confirm($pdo, array_merge($req, ['occurred_at' => $T0 + 201, 'id_order' => 'ffffffffff']), $NOW);
+check($out4['result'] === 'no_invoice', 'hint to an unknown invoice ⇒ no_invoice');
+[$code, $out5] = vb_dep_handle_confirm($pdo, array_merge($req, ['occurred_at' => $T0 + 202, 'id_order' => 'e2e0000001']), $NOW);
+check($out5['result'] === 'already_paid', 'hint to a paid invoice ⇒ already_paid');
+[$code, $out6] = vb_dep_handle_confirm($pdo, array_merge($req, ['rial' => 'x']), $NOW);
+check($code === 400 && $out6['error'] === 'field:rial', 'invalid field ⇒ 400 field:<name>');
+$addInv('e2e0000002', '81', '260000', 'waiting', $T0, '6037', '', $rc(2600000, $T0 + 120), 'typed');
+$addInv('e2e0000003', '82', '260000', 'waiting', $T0 + 3, '6037', '', $rc(2600000, $T0 + 120), 'typed');
+vb_dep_handle_confirm($pdo, array_merge($req, ['rial' => 2600000, 'occurred_at' => $T0 + 125]), $NOW);
+[$code, $out7] = vb_dep_handle_confirm($pdo, array_merge($req, ['rial' => 2600000, 'occurred_at' => $T0 + 126]), $NOW);
+check($out7['result'] === 'ambiguous', 'contested deposit ⇒ ambiguous');
+$pg = vb_dep_list_pending($pdo, 0, $NOW);
+check(count($pg['invoices']) === 2 && !array_diff(array_keys($pg['invoices'][0]), ['id_order', 'amount_toman', 'amount_rial', 'created_ts', 'state', 'shown_last4', 'has_receipt']), 'list_pending: only the SPEC fields, no user ids');
+$p = vb_dep_ping($pdo, '5.8.6', $NOW);
+check($p['auto_confirm_active'] === false && $p['store'] === $STORE, 'ping: auto_confirm_active needs deposit_api_enabled too');
+$set('deposit_api_enabled', 'on');
+check(vb_dep_ping($pdo, '5.8.6', $NOW)['auto_confirm_active'] === true, 'ping: active when api + auto are on');
+$set('deposit_api_enabled', 'off');
+$set('deposit_auto', 'off');
+
+// ---------------------------------------------------------------- 10) typed receipt parser
+$tnow = (new DateTime('2026-12-05 15:00:00', new DateTimeZone('Asia/Tehran')))->getTimestamp();
+$p = vb_dep_parse_typed("۲۰۰٬۰۰۰\n۱۴:۳۲\n۶۰۳۷\nTR-55", '200000', $tnow);
+check($p['ok'] && $p['receipt']['amount_rial'] === 2000000 && $p['receipt']['dest_last4'] === '6037' && $p['receipt']['tracking'] === 'TR55' && $p['receipt']['precision'] === 'minute', 'typed: Persian digits, toman, last4, tracking');
+check($p['receipt']['paid_at'] === (new DateTime('2026-12-05 14:32:00', new DateTimeZone('Asia/Tehran')))->getTimestamp(), 'typed: no date ⇒ today Tehran');
+$p = vb_dep_parse_typed("2000000\n23:58:10\n6037991234566037", '200000', $tnow);
+check($p['ok'] && $p['receipt']['amount_rial'] === 2000000 && $p['receipt']['precision'] === 'second' && $p['receipt']['paid_at'] === (new DateTime('2026-12-04 23:58:10', new DateTimeZone('Asia/Tehran')))->getTimestamp(), 'typed: rial amount accepted; future time ⇒ yesterday; 16-digit card reduced to last4');
+$p = vb_dep_parse_typed("200000\n1405/09/14 14:32\n6037", '200000', $tnow);
+check($p['ok'] && $p['receipt']['paid_at'] === (new DateTime('2026-12-05 14:32:00', new DateTimeZone('Asia/Tehran')))->getTimestamp(), 'typed: Jalali date honoured');
+check(!vb_dep_parse_typed("200000\n14:32", '200000', $tnow)['ok'], 'typed: missing last4 line ⇒ error');
+check(vb_dep_parse_typed("abc\n14:32\n6037", '200000', $tnow)['error'] === 'amount', 'typed: bad amount');
+check(vb_dep_parse_typed("200000\n25:61\n6037", '200000', $tnow)['error'] === 'time', 'typed: invalid time');
+check(vb_dep_parse_typed("200000\n14:32\n60", '200000', $tnow)['error'] === 'last4', 'typed: short card');
+$p = vb_dep_parse_typed("180000\n14:32\n6037", '200000', $tnow);
+check($p['ok'] && $p['receipt']['amount_rial'] === 1800000, 'typed: other amount kept as toman so precheck reports amount_mismatch');
+
+// ---------------------------------------------------------------- 11) OCR normalization + client + pipeline
+$n = vision_normalize(['is_receipt' => true, 'amount' => 200000, 'currency' => 'toman', 'date' => '۱۴۰۵/۰۹/۱۴', 'time' => '14:32:07', 'dest_card_last4' => '6037991234566037', 'payer_card_last4' => '', 'tracking' => '123-456', 'bank' => 'MEL', 'confidence' => 1.7]);
+check($n['amount_rial'] === 2000000 && $n['precision'] === 'second' && $n['dest_last4'] === '6037' && $n['tracking'] === '123456' && $n['confidence'] === 1.0, 'OCR normalize: toman×10, fa digits, last4, clamp confidence');
+check(vision_normalize(['is_receipt' => false])['error'] === 'not_receipt' && vision_normalize(['is_receipt' => true, 'amount' => 0, 'date' => '1405/09/14', 'time' => '14:32'])['error'] === 'amount' && vision_normalize(['is_receipt' => true, 'amount' => 5, 'date' => '1405/13/14', 'time' => '14:32'])['error'] === 'datetime', 'OCR normalize rejects non-receipt / amount ≤ 0 / bad date');
+check(vision_json_from_text("```json\n{\"a\":\"}{\",\"b\":1}\n```") === ['a' => '}{', 'b' => 1], 'model JSON extracted from fenced text');
+check(!vision_endpoint_ok('http://x/v1/chat/completions') && !vision_endpoint_ok('https://u:p@x/v1') && vision_endpoint_ok('https://x/v1/chat/completions'), 'OCR endpoint must be https without userinfo');
+$tries = 0;
+$fake = function ($url, $headers, $body, $timeout) use (&$tries) {
+    $tries++;
+    if ($tries === 1) {
+        return [502, null];
+    }
+    $j = json_decode($body, true);
+    $ok = $j['temperature'] === 0 && $j['messages'][0]['content'] === vision_prompt() && strpos($j['messages'][1]['content'][1]['image_url']['url'], 'data:image/png;base64,') === 0 && $timeout === 20;
+    return [200, json_encode(['choices' => [['message' => ['content' => $ok ? '{"is_receipt":true,"amount":5}' : '{}']]]])];
+};
+$png = "\x89PNG\r\n\x1A\n" . str_repeat("\0", 20);
+$o = vision_extract_receipt($png, 'image/png', ['endpoint' => 'https://ocr.example/v1/chat/completions', 'key' => 'k-test', 'model' => 'm'], $fake);
+check($tries === 2 && ($o['amount'] ?? 0) === 5, 'OCR client: temperature 0, verbatim prompt, data URL, 20 s timeout, one retry');
+check(vision_extract_receipt(str_repeat('x', 10), 'image/gif', ['endpoint' => 'https://x/y'], $fake)['error'] === 'mime', 'OCR client refuses non JPEG/PNG/WebP');
+check(vision_sniff_mime("\xFF\xD8\xFF\xE0abc") === 'image/jpeg' && vision_sniff_mime('RIFF0000WEBPxxxx') === 'image/webp' && vision_sniff_mime('GIF89a') === null, 'mime sniffing by magic bytes');
+
+$pdo->exec('DELETE FROM Payment_report');
+$set('ocr_enabled', 'on');
+$addInv('o00000000a', '90', '200000', 'waiting', $T0);
+$addInv('o00000000b', '91', '200000', 'waiting', $T0);
+$pdo->exec("UPDATE Payment_report SET receipt_file_id = 'FILE', receipt_status = 'pending'");
+$ocrHigh = function ($b, $m) {
+    return ['is_receipt' => true, 'amount' => 2000000, 'currency' => 'rial', 'date' => '1405/09/14', 'time' => '14:32', 'dest_card_last4' => '6037', 'confidence' => 0.95];
+};
+reset_calls();
+$r = vb_dep_process_ocr($pdo, $st('o00000000a'), $T0, function () use ($png) {
+    return $png;
+}, $ocrHigh);
+check($r === 'ocr' && strlen((string) $st('o00000000a')['receipt_sha256']) === 64 && json_decode($st('o00000000a')['receipt_json'], true)['amount_rial'] === 2000000, 'OCR ok ⇒ receipt stored with sha256');
+check(!array_diff(array_keys(json_decode($st('o00000000a')['receipt_json'], true)), ['amount_rial', 'paid_at', 'precision', 'dest_last4', 'payer_last4', 'tracking', 'source', 'confidence']), 'receipt_json keeps only amount/time/last4/tracking/confidence (§4.6)');
+$r = vb_dep_process_ocr($pdo, $st('o00000000b'), $T0, function () use ($png) {
+    return $png;
+}, $ocrHigh);
+check($r === 'image_reused' && $st('o00000000b')['review_reason'] === 'image_reused', 'same image for another invoice ⇒ image_reused ⇒ admin review');
+$pdo->exec("UPDATE Payment_report SET receipt_status = 'pending', receipt_sha256 = NULL, review_reason = NULL WHERE id_order = 'o00000000b'");
+reset_calls();
+$r = vb_dep_process_ocr($pdo, $st('o00000000b'), $T0, function () {
+    return "\xFF\xD8\xFF\xE0other";
+}, function () {
+    return ['is_receipt' => true, 'amount' => 2000000, 'date' => '1405/09/14', 'time' => '14:32', 'confidence' => 0.3];
+});
+$u = array_values(array_filter($CALLS['send'], function ($c) {
+    return $c['chat'] === '91';
+}));
+check($r === 'ocr_confirm' && count($u) === 1 && strpos((string) $u[0]['kb'], 'vbdep_ok-o00000000b') !== false && strpos((string) $u[0]['kb'], 'vbdep_fix-o00000000b') !== false, 'low confidence ⇒ customer confirms/corrects in one step');
+$pdo->exec("UPDATE Payment_report SET receipt_status = 'pending', receipt_sha256 = NULL WHERE id_order = 'o00000000b'");
+reset_calls();
+$r = vb_dep_process_ocr($pdo, $st('o00000000b'), $T0 + 7200, function () {
+    return "\xFF\xD8\xFF\xE0third";
+}, function () {
+    return ['error' => 'http'];
+});
+check($r === 'ocr_failed' && ($CALLS['step'][0][0] ?? '') === 'deposit_typed', 'OCR down ⇒ typed fallback asked');
+$pdo->exec("UPDATE Payment_report SET receipt_status = 'pending', receipt_sha256 = NULL WHERE id_order = 'o00000000b'");
+reset_calls();
+$r = vb_dep_process_ocr($pdo, $st('o00000000b'), $T0 + 7200, function () {
+    return "\xFF\xD8\xFF\xE0fourth";
+}, function () {
+    return ['error' => 'http'];
+}, true);
+check($r === 'ocr_failed' && count($CALLS['send']) === 0 && count($CALLS['step']) === 0, 'shadow OCR failure messages nobody');
+for ($i = 0; $i < 6; $i++) {
+    vb_dep_rate_hit($pdo, 'ocr:92', 6, $T0 + 20000, 3600);
+}
+$addInv('o00000000c', '92', '200000', 'waiting', $T0);
+$pdo->exec("UPDATE Payment_report SET receipt_file_id = 'F', receipt_status = 'pending' WHERE id_order = 'o00000000c'");
+check(vb_dep_process_ocr($pdo, $st('o00000000c'), $T0 + 20000, function () use ($png) {
+    return $png;
+}, $ocrHigh) === 'ocr_failed', 'more than 6 OCR images per user per hour ⇒ typed fallback');
+$set('ocr_enabled', 'off');
+
+// ---------------------------------------------------------------- 12) wiring in the real bot files (static)
+$idx = file_get_contents("$root/patch/index.php");
+$adm = file_get_contents("$root/patch/admin.php");
+$ms = file_get_contents("$root/manage.sh");
+check(strpos($adm, "vb_payment_confirm((string) \$order_id, ['by' => 'admin'") !== false && strpos($adm, '$directPaymentResult = DirectPayment($order_id);') === false, 'admin ✅ uses vb_payment_confirm (no second DirectPayment path)');
+check(strpos($adm, "callback_data' => \"reject_pay_") !== false && strpos($adm, "preg_match('/reject_pay_(\\w+)/'") !== false, 'admin ❌ path unchanged');
+check(strpos($adm, "vb_dep_on(vb_dep_settings(\$pdo, true), 'deposit_auto')") !== false, 'legacy autoconfirmcart cannot be enabled while deposit_auto is on');
+check(strpos($idx, 'vb_dep_receipt_flow_active($pdo, $PaymentReport)') !== false && strpos($idx, 'vb_dep_store_notice($pdo, (string) $PaymentReport[\'id_order\'], $id_admin, $noticeSent)') !== false, 'receipt handler: new flow only when active; legacy notices store message ids');
+check(substr_count($idx, 'vb_dep_tag_invoice(') === 2, 'created_ts/shown_last4 written at invoice creation and on «continue unpaid»');
+check(strpos($idx, 'bin2hex(random_bytes(5))') !== false && strpos($idx, 'unique') === false, 'invoice id unchanged; no unique/random amount anywhere in index.php');
+check(substr_count($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php') === 2, 'manage.sh install + update lists carry the new files');
+check(strpos($fn, 'cronbot/deposit_cron.php') !== false, 'activecron registers the 1-minute deposit cron');
+check(trim((string) file_get_contents("$root/VERSION")) === '5.8.6', 'released version untouched (5.8.6)');
+
+echo "\n$pass passed, $fail failed\n";
+exit($fail ? 1 : 0);
