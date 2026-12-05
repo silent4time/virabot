@@ -574,7 +574,7 @@ $r = vb_dep_process_ocr($pdo, $st('o00000000a'), $T0, function () use ($png) {
     return $png;
 }, $ocrHigh);
 check($r === 'ocr' && strlen((string) $st('o00000000a')['receipt_sha256']) === 64 && json_decode($st('o00000000a')['receipt_json'], true)['amount_rial'] === 2000000, 'OCR ok ⇒ receipt stored with sha256');
-check(!array_diff(array_keys(json_decode($st('o00000000a')['receipt_json'], true)), ['amount_rial', 'paid_at', 'precision', 'dest_last4', 'payer_last4', 'tracking', 'source', 'confidence']), 'receipt_json keeps only amount/time/last4/tracking/confidence (§4.6)');
+check(!array_diff(array_keys(json_decode($st('o00000000a')['receipt_json'], true)), ['amount_rial', 'unit', 'unit_source', 'paid_at', 'precision', 'dest_last4', 'payer_last4', 'tracking', 'source', 'confidence']), 'receipt_json keeps only amount(+unit)/time/last4/tracking/confidence (§4.6)');
 $r = vb_dep_process_ocr($pdo, $st('o00000000b'), $T0, function () use ($png) {
     return $png;
 }, $ocrHigh);
@@ -615,6 +615,174 @@ check(vb_dep_process_ocr($pdo, $st('o00000000c'), $T0 + 20000, function () use (
     return $png;
 }, $ocrHigh) === 'ocr_failed', 'more than 6 OCR images per user per hour ⇒ typed fallback');
 $set('ocr_enabled', 'off');
+
+// ---------------------------------------------------------------- 13) A2-1: deposit insert idempotent, UNIQUE(dedup_key)
+check(vb_dep_has_unique_dedup($pdo), 'fresh install: UNIQUE index on dedup_key');
+$before = (int) $pdo->query('SELECT COUNT(*) FROM deposit_events')->fetchColumn();
+$thrown = '';
+try {
+    $pdo->exec("INSERT INTO deposit_events (store, dedup_key, transport, rial, occurred_at, received_at) SELECT store, dedup_key, transport, rial, occurred_at, received_at FROM deposit_events LIMIT 1");
+} catch (PDOException $e) {
+    $thrown = (string) $e->getCode();
+}
+check($thrown === '23000' && (int) $pdo->query('SELECT COUNT(*) FROM deposit_events')->fetchColumn() === $before, 'database itself refuses a second row with the same dedup_key');
+$set('deposit_auto', 'off');
+$rq = ['store' => $STORE, 'transport' => 'https', 'sms_id' => 'retry-1', 'rial' => 3300000, 'occurred_at' => $T0 + 777];
+[$c1, $o1] = vb_dep_handle_confirm($pdo, $rq, $NOW);
+[$c2, $o2] = vb_dep_handle_confirm($pdo, $rq, $NOW + 30);
+[$c3, $o3] = vb_dep_handle_confirm($pdo, array_merge($rq, ['sms_id' => 'retry-2']), $NOW + 60);
+$cnt = (int) $pdo->query("SELECT COUNT(*) FROM deposit_events WHERE dedup_key = 'd:" . $STORE . ":3300000:" . ($T0 + 777) . "'")->fetchColumn();
+check($o1['result'] === 'stored' && $o2['result'] === 'duplicate' && $o3['result'] === 'duplicate' && $o2['deposit_id'] === $o1['deposit_id'] && $o3['deposit_id'] === $o1['deposit_id'] && $cnt === 1, 'API retry (same body / new sms_id) ⇒ duplicate with the existing deposit_id, one row');
+$other = vb_dep_store_deposit($pdo, 'B222', vb_dep_validate_deposit(array_merge($rq, ['store' => 'B222']), $NOW)['dep'], $NOW);
+check(!$other['duplicate'] && $other['id'] !== $o1['deposit_id'], 'same amount+second at another destination is a different deposit (store is in the key)');
+// two connections racing on one database file: the loser gets the winner's row back
+$dbf = tempnam(sys_get_temp_dir(), 'vbdep');
+$pa = new PDO('sqlite:' . $dbf);
+$pb = new PDO('sqlite:' . $dbf);
+foreach ([$pa, $pb] as $px) {
+    $px->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $px->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+}
+vb_dep_migrate($pa);
+$depX = vb_dep_validate_deposit(array_merge($rq, ['store' => 'B333']), $NOW)['dep'];
+$ra = vb_dep_store_deposit($pa, 'B333', $depX, $NOW);
+$rb = vb_dep_store_deposit($pb, 'B333', array_merge($depX, ['transport' => 'vp1', 'sms_id' => 'vp1-B333-ZZZZ']), $NOW + 1);
+check(!$ra['duplicate'] && $rb['duplicate'] && $rb['id'] === $ra['id'] && (int) $pb->query('SELECT COUNT(*) FROM deposit_events')->fetchColumn() === 1, 'concurrent insert from a second connection ⇒ existing deposit returned, still one row');
+// existing install whose table predates the key, already holding duplicates
+$po = new PDO('sqlite:' . $dbf . '.old');
+$po->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$po->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$po->exec("CREATE TABLE deposit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, dedup_key TEXT NOT NULL, transport TEXT NOT NULL, sms_id TEXT NULL, rial INTEGER NOT NULL, occurred_at INTEGER NOT NULL, received_at INTEGER NOT NULL, bank TEXT NULL, sender TEXT NULL, dest_last4 TEXT NULL, payer_last4 TEXT NULL, tracking TEXT NULL, status TEXT NOT NULL DEFAULT 'open', consumed_by TEXT NULL, id_order TEXT NULL)");
+$po->exec("INSERT INTO deposit_events (store, dedup_key, transport, rial, occurred_at, received_at, status, id_order) VALUES
+  ('B9QX','d:B9QX:2000000:1796450000','https',2000000,1796450000,1796450005,'open',NULL),
+  ('B9QX','d:B9QX:2000000:1796450000','vp1',2000000,1796450000,1796450009,'consumed','abc'),
+  ('B9QX','d:B9QX:5000000:1796450100','https',5000000,1796450100,1796450105,'open',NULL),
+  ('B9QX','d:B9QX:5000000:1796450100','https',5000000,1796450100,1796450106,'open',NULL),
+  ('B9QX','d:B9QX:7000000:1796450200','https',7000000,1796450200,1796450205,'open',NULL)");
+check(!vb_dep_has_unique_dedup($po), 'old table: no unique key on dedup_key');
+$done = vb_dep_migrate($po);
+$rows = $po->query('SELECT id, dedup_key, status FROM deposit_events ORDER BY id')->fetchAll();
+check(vb_dep_has_unique_dedup($po) && in_array('deposit_events.uq_dep_key(parked 2)', $done, true), 'migration adds uq_dep_key on an existing install (2 duplicates parked)');
+check(count($rows) === 5 && $rows[1]['dedup_key'] === 'd:B9QX:2000000:1796450000' && $rows[1]['status'] === 'consumed' && $rows[0]['dedup_key'] === 'x:1:d:B9QX:2000000:1796450000' && $rows[0]['status'] === 'ignored', 'consumed copy keeps the key; the open copy is parked as ignored (nothing deleted)');
+check($rows[2]['dedup_key'] === 'd:B9QX:5000000:1796450100' && $rows[2]['status'] === 'open' && $rows[3]['status'] === 'ignored' && $rows[4]['status'] === 'open', 'oldest of two open copies keeps the key; unrelated rows untouched');
+$done2 = vb_dep_migrate($po);
+check(!preg_grep('/uq_dep_key/', $done2) && count($po->query('SELECT * FROM deposit_events')->fetchAll()) === 5, 'second migration is a no-op');
+$again = vb_dep_store_deposit($po, 'B9QX', ['transport' => 'https', 'sms_id' => 'n', 'rial' => 2000000, 'occurred_at' => 1796450000, 'bank' => '', 'sender' => '', 'dest_last4' => '', 'payer_last4' => '', 'tracking' => ''], 1796450500);
+check($again['duplicate'] && $again['id'] === 2 && $again['status'] === 'consumed' && $again['id_order'] === 'abc', 'after migration a retry returns the surviving (consumed) deposit');
+check(strpos($mysqlDdl, 'UNIQUE KEY uq_dep_key (dedup_key)') !== false && strpos($mysqlDdl, 'CREATE UNIQUE INDEX uq_dep_key ON deposit_events (dedup_key)') !== false && strpos($mysqlDdl, "SHOW INDEX FROM deposit_events") !== false, 'MySQL: key in CREATE TABLE and added by an index-existence-checked migration');
+unset($pa, $pb, $po);
+@unlink($dbf);
+@unlink($dbf . '.old');
+
+// ---------------------------------------------------------------- 14) A2-2: OCR amount unit
+$pr = vision_prompt();
+check(strpos($pr, '"unit":"rial"|"toman"|null') !== false && strpos($pr, '"currency"') === false, 'OCR prompt/schema asks for unit (rial|toman|null)');
+$base = ['is_receipt' => true, 'amount' => 200000, 'date' => '1405/09/14', 'time' => '14:32', 'confidence' => 0.9];
+$nT = vision_normalize($base + ['unit' => 'toman']);
+$nR = vision_normalize($base + ['unit' => 'ریال']);
+$nN = vision_normalize($base + ['unit' => null]);
+$nL = vision_normalize($base + ['currency' => 'toman']);
+check($nT['amount_rial'] === 2000000 && $nT['unit'] === 'toman' && $nT['unit_source'] === 'printed', 'printed toman ⇒ ×10');
+check($nR['amount_rial'] === 200000 && $nR['unit'] === 'rial' && $nR['unit_source'] === 'printed', 'printed ریال ⇒ as is');
+check($nN['unit'] === null && $nN['unit_source'] === 'unknown' && $nN['amount_raw'] === 200000, 'no unit printed ⇒ unit null, not assumed rial');
+check($nL['amount_rial'] === 2000000, 'legacy key "currency" still understood');
+$ru = function ($raw, $unit, $inv) {
+    $x = vb_dep_amount_rule($raw, $unit, $inv);
+    return $x['amount_rial'] . '/' . $x['unit'] . '/' . $x['unit_source'];
+};
+check($ru(2000000, null, 2000000) === '2000000/rial/matched', 'unit absent, equals invoice in rial ⇒ rial (matched)');
+check($ru(200000, null, 2000000) === '2000000/toman/matched', 'unit absent, equals invoice in toman ⇒ toman (matched)');
+check($ru(180000, null, 2000000) === '1800000/toman/assumed', 'unit absent, matches neither ⇒ toman (assumed) → amount_mismatch later');
+check($ru(200000, 'rial', 2000000) === '200000/rial/printed', 'printed unit wins even when the other unit would match');
+$pdo->exec('DELETE FROM Payment_report');
+$pdo->exec('DELETE FROM deposit_events');
+$set('ocr_enabled', 'on');
+$logf = tempnam(sys_get_temp_dir(), 'vblog');
+$oldLog = ini_get('error_log');
+ini_set('error_log', $logf);
+$addInv('u00000000a', '93', '200000', 'waiting', $T0);
+$addInv('u00000000b', '94', '300000', 'waiting', $T0);
+$pdo->exec("UPDATE Payment_report SET receipt_file_id = 'F', receipt_status = 'pending'");
+$ocrUnit = function ($amount, $unit) {
+    return function () use ($amount, $unit) {
+        return ['is_receipt' => true, 'amount' => $amount, 'unit' => $unit, 'date' => '1405/09/14', 'time' => '14:32', 'dest_card_last4' => '6037', 'confidence' => 0.95];
+    };
+};
+vb_dep_process_ocr($pdo, $st('u00000000a'), $T0 + 30000, function () {
+    return "\xFF\xD8\xFF\xE0unit-a";
+}, $ocrUnit(200000, null));
+$ja = json_decode($st('u00000000a')['receipt_json'], true);
+vb_dep_process_ocr($pdo, $st('u00000000b'), $T0 + 30000, function () {
+    return "\xFF\xD8\xFF\xE0unit-b";
+}, $ocrUnit(300000, 'rial'));
+$jb = json_decode($st('u00000000b')['receipt_json'], true);
+ini_set('error_log', (string) $oldLog);
+$log = (string) file_get_contents($logf);
+@unlink($logf);
+check($ja['amount_rial'] === 2000000 && $ja['unit'] === 'toman' && $ja['unit_source'] === 'matched', 'OCR without unit, number = invoice toman ⇒ accepted as toman');
+check(strpos($log, 'vb_dep unit u00000000a: ocr amount read as toman (matched)') !== false, 'which unit matched is logged');
+check($jb['amount_rial'] === 300000 && $jb['unit_source'] === 'printed' && strpos($log, 'u00000000b') === false, 'printed rial is used as printed (no guess, nothing to log)');
+$set('ocr_enabled', 'off');
+$set('deposit_auto', 'on');
+$addDep(2000000, $T0 + 125);
+$addDep(300000, $T0 + 126);
+$pdo->exec("UPDATE Payment_report SET receipt_ts = $T0 + 60");
+$jt = $T0 + 120;
+foreach (['u00000000a', 'u00000000b'] as $oo) {
+    $j = json_decode($st($oo)['receipt_json'], true);
+    $j['paid_at'] = $jt;
+    $pdo->prepare('UPDATE Payment_report SET receipt_json = ? WHERE id_order = ?')->execute([json_encode($j), $oo]);
+}
+$run = vb_dep_match_run($pdo, $NOW);
+check(($run['results']['u00000000a']['confirm'] ?? '') === 'confirmed', 'toman-matched receipt + SMS deposit 2,000,000 rial ⇒ confirmed');
+check($run['results']['u00000000b']['status'] !== 'matched' && $st('u00000000b')['payment_Status'] === 'waiting', 'SMS amount is rial and authoritative: 300,000 rial never pays a 300,000-toman invoice');
+$set('deposit_auto', 'off');
+$p = vb_dep_parse_typed("200000 ریال\n14:32\n6037", '200000', $tnow);
+check($p['receipt']['amount_rial'] === 200000 && $p['receipt']['unit_source'] === 'printed', 'typed with «ریال» ⇒ read as rial (precheck then reports the mismatch)');
+$p = vb_dep_parse_typed("200,000 تومان\n14:32\n6037", '200000', $tnow);
+check($p['receipt']['amount_rial'] === 2000000 && $p['receipt']['unit'] === 'toman' && $p['receipt']['unit_source'] === 'printed', 'typed with «تومان» ⇒ ×10');
+$p = vb_dep_parse_typed("2000000\n14:32\n6037", '200000', $tnow);
+check($p['receipt']['unit'] === 'rial' && $p['receipt']['unit_source'] === 'matched', 'typed without unit follows the same rule (rial matched)');
+
+// ---------------------------------------------------------------- 15) A2-3: deposit cron every minute
+preg_match('~"([^"]*)curl https://\$domainhosts/cronbot/deposit_cron\.php"~', $fn, $cm);
+$sched = isset($cm[1]) ? trim($cm[1]) : '';
+check(in_array($sched, ['*/1 * * * *', '* * * * *'], true), 'activecron registers deposit_cron every minute (' . $sched . ')');
+check($sched === VB_DEP_CRON_SCHEDULE && vb_dep_cron_line('$domainhosts') === trim($cm[0], '"'), 'activecron line == vb_dep_cron_line() (one source of truth for the panel hint)');
+check(strpos($fn, "'curl https://\$domainhosts/cronbot/deposit_cron.php'") === false && strpos($fn, 'addCronIfNotExists($cronCommands);') !== false, 'registered through the same addCronIfNotExists path as croncard');
+$set('deposit_cron_last', '0');
+check(!vb_dep_cron_healthy(vb_dep_settings($pdo, true), $NOW), 'never ran ⇒ panel warns');
+vb_dep_cron_heartbeat($pdo, $NOW);
+check(vb_dep_cron_healthy(vb_dep_settings($pdo, true), $NOW + 100) && !vb_dep_cron_healthy(vb_dep_settings($pdo, true), $NOW + 151), 'heartbeat: healthy ≤ 150 s, stale after');
+$pdo->exec('DELETE FROM Payment_report');
+for ($i = 1; $i <= 7; $i++) {
+    $addInv('q0000000' . sprintf('%02d', $i), (string) (300 + $i), '100000', 'waiting', $T0);
+}
+$pdo->exec("UPDATE Payment_report SET receipt_file_id = 'F', receipt_status = 'pending', receipt_ts = id");
+$t = 0;
+$seen = [];
+$n = vb_dep_cron_ocr($pdo, function ($row, $now) use (&$t, &$seen) {
+    $seen[] = $row['id_order'];
+    $t += 8;
+}, 5, VB_DEP_CRON_BUDGET, function () use (&$t) {
+    return $t;
+});
+check($n === 2 && $seen === ['q000000001', 'q000000002'], 'cron OCR stops starting new receipts after the 15 s budget (run stays inside its minute)');
+$t = 0;
+$seen = [];
+$n = vb_dep_cron_ocr($pdo, function ($row, $now) use (&$seen) {
+    $seen[] = $row['id_order'];
+    if (count($seen) === 2) {
+        throw new RuntimeException('boom');
+    }
+}, 5, VB_DEP_CRON_BUDGET, function () {
+    return 0;
+});
+check($n === 5 && count($seen) === 5, 'at most 5 receipts per run, oldest first; one failure does not stop the queue');
+check(VB_DEP_CRON_BUDGET + 2 * 20 + 1 < 60, 'budget + worst-case OCR (2×20 s) < 60 s');
+$cron = file_get_contents("$root/patch/cronbot/deposit_cron.php");
+check(strpos($cron, 'vb_dep_cron_heartbeat') < strpos($cron, "if (!\$auto && !\$shadow)") && strpos($cron, 'vb_dep_cron_lock($pdo)') !== false && strpos($cron, 'vb_dep_cron_ocr(') !== false, 'cron: heartbeat every run, OCR under a non-blocking lock + budget');
+check(strpos(file_get_contents("$root/panel/deposit.php"), 'vb_dep_cron_healthy($s, time())') !== false, 'panel warns when the cron has not run for > 150 s');
 
 // ---------------------------------------------------------------- 12) wiring in the real bot files (static)
 $idx = file_get_contents("$root/patch/index.php");

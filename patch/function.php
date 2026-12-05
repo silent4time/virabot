@@ -1960,6 +1960,7 @@ function activecron()
         "*/1 * * * * curl https://$domainhosts/cronbot/croncard.php",
         "*/1 * * * * curl https://$domainhosts/cronbot/NoticationsService.php",
         "*/5 * * * * curl https://$domainhosts/cronbot/payment_expire.php",
+        // deposit auto-confirm (OCR queue + matcher): must stay every minute (SPEC A2, ≤ 1 min); = vb_dep_cron_line()
         "*/1 * * * * curl https://$domainhosts/cronbot/deposit_cron.php",
         "*/1 * * * * curl https://$domainhosts/cronbot/sendmessage.php",
         "*/3 * * * * curl https://$domainhosts/cronbot/plisio.php",

@@ -47,6 +47,7 @@ function vb_dep_setting_defaults(): array
         'deposit_competitor_win' => '900',
         'deposit_hold_minutes' => '30',
         'deposit_max_age' => '86400',
+        'deposit_cron_last' => '0',
         'ocr_enabled' => 'off',
         'ocr_endpoint' => '',
         'ocr_key' => '',
@@ -232,7 +233,7 @@ function vb_dep_migrate(PDO $pdo): array
               dest_last4 CHAR(4) NULL, payer_last4 CHAR(4) NULL, tracking VARCHAR(40) NULL,
               status ENUM('open','consumed','ignored','rejected') NOT NULL DEFAULT 'open',
               consumed_by VARCHAR(16) NULL, id_order VARCHAR(64) NULL,
-              UNIQUE KEY uq_dep (store, dedup_key), KEY k_open (status, occurred_at)
+              UNIQUE KEY uq_dep (store, dedup_key), UNIQUE KEY uq_dep_key (dedup_key), KEY k_open (status, occurred_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS deposit_api_events (event_id VARCHAR(64) PRIMARY KEY, at INT NOT NULL) ENGINE=InnoDB",
             "CREATE TABLE IF NOT EXISTS deposit_rl (bucket VARCHAR(80) PRIMARY KEY, win INT NOT NULL, cnt INT NOT NULL) ENGINE=InnoDB",
@@ -260,6 +261,11 @@ function vb_dep_migrate(PDO $pdo): array
         $pdo->exec($q);
     }
     $done[] = 'tables';
+    // installs created before the key existed: add it (after parking any duplicate rows)
+    $fixed = vb_dep_ensure_unique_dedup($pdo);
+    if ($fixed !== null) {
+        $done[] = 'deposit_events.uq_dep_key' . ($fixed > 0 ? '(parked ' . $fixed . ')' : '');
+    }
     if (vb_dep_has_table($pdo, 'Payment_report')) {
         foreach (vb_dep_payment_columns() as $col => $type) {
             if (!vb_dep_has_column($pdo, 'Payment_report', $col)) {
@@ -278,6 +284,66 @@ function vb_dep_migrate(PDO $pdo): array
     }
     vb_dep_settings($pdo, true);
     return $done;
+}
+
+/** Is there a UNIQUE index on exactly (dedup_key)? */
+function vb_dep_has_unique_dedup(PDO $pdo): bool
+{
+    if (vb_dep_is_mysql($pdo)) {
+        $cols = [];
+        foreach ($pdo->query('SHOW INDEX FROM deposit_events')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ((int) $r['Non_unique'] === 0) {
+                $cols[$r['Key_name']][(int) $r['Seq_in_index']] = $r['Column_name'];
+            }
+        }
+        foreach ($cols as $c) {
+            if (array_values($c) === ['dedup_key']) {
+                return true;
+            }
+        }
+        return false;
+    }
+    foreach ($pdo->query('PRAGMA index_list(deposit_events)')->fetchAll(PDO::FETCH_ASSOC) as $ix) {
+        if ((int) $ix['unique'] !== 1) {
+            continue;
+        }
+        $c = array_column($pdo->query('PRAGMA index_info(' . $pdo->quote($ix['name']) . ')')->fetchAll(PDO::FETCH_ASSOC), 'name');
+        if ($c === ['dedup_key']) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Idempotent: add UNIQUE(dedup_key) when an older table lacks it.
+ * Existing duplicates are never deleted: the consumed (else oldest) row keeps the key, the others are
+ * parked as "x:<id>:<key>" and, if still open, set to 'ignored' so they can never pay an invoice.
+ * @return int|null number of parked rows, or null when the key already existed
+ */
+function vb_dep_ensure_unique_dedup(PDO $pdo): ?int
+{
+    if (vb_dep_has_unique_dedup($pdo)) {
+        return null;
+    }
+    $parked = 0;
+    $dups = $pdo->query('SELECT dedup_key FROM deposit_events GROUP BY dedup_key HAVING COUNT(*) > 1')->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($dups as $key) {
+        $st = $pdo->prepare("SELECT id, status FROM deposit_events WHERE dedup_key = ? ORDER BY CASE WHEN status = 'consumed' THEN 0 ELSE 1 END, id");
+        $st->execute([$key]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        array_shift($rows);
+        foreach ($rows as $r) {
+            $pdo->prepare("UPDATE deposit_events SET dedup_key = ?, status = CASE WHEN status = 'open' THEN 'ignored' ELSE status END WHERE id = ?")
+                ->execute(['x:' . $r['id'] . ':' . $key, $r['id']]);
+            $parked++;
+        }
+    }
+    if ($parked > 0) {
+        error_log('vb_dep_migrate: parked ' . $parked . ' duplicate deposit row(s) before adding uq_dep_key');
+    }
+    $pdo->exec('CREATE UNIQUE INDEX uq_dep_key ON deposit_events (dedup_key)');
+    return $parked;
 }
 
 /* ------------------------------------------------------------------ HTTP auth (§3.2) */
@@ -464,7 +530,10 @@ function vb_dep_validate_deposit(array $b, int $now): array
     ]];
 }
 
-/** Durable, idempotent insert (UNIQUE store+dedup_key). */
+/**
+ * Durable, idempotent insert (UNIQUE dedup_key). A retry, a second transport, or a concurrent insert that
+ * loses the race on the key gets the EXISTING deposit back (duplicate=true); a second row is impossible.
+ */
 function vb_dep_store_deposit(PDO $pdo, string $store, array $dep, int $now): array
 {
     $key = vp1_dedup_key($store, $dep['rial'], $dep['occurred_at']);
@@ -484,8 +553,8 @@ function vb_dep_store_deposit(PDO $pdo, string $store, array $dep, int $now): ar
         if ((string) $e->getCode() !== '23000') {
             throw $e;
         }
-        $st = $pdo->prepare('SELECT id, status, id_order FROM deposit_events WHERE store = ? AND dedup_key = ?');
-        $st->execute([$store, $key]);
+        $st = $pdo->prepare('SELECT id, status, id_order FROM deposit_events WHERE dedup_key = ?');
+        $st->execute([$key]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         if (!$row) {
             throw $e;
@@ -1052,6 +1121,71 @@ function vb_dep_consume_for_admin(PDO $pdo, array $row, int $now): ?int
 
 /* ------------------------------------------------------------------ matcher run (§4.1) */
 
+/*
+ * Deposit cron cadence (A2: OCR stays in cron, interval ≤ 1 min). activecron() registers
+ * VB_DEP_CRON_LINE (every minute = crontab's finest step). Each run keeps its OCR work under
+ * VB_DEP_CRON_BUDGET seconds (a new OCR starts only in the first 15 s; one OCR worst case ≈ 41 s =
+ * 2 × 20 s timeout + download ⇒ the run ends inside its minute), and a run that finds the previous one still busy
+ * skips OCR (the matcher has its own lock). deposit_cron_last is the heartbeat the panel checks.
+ */
+const VB_DEP_CRON_SCHEDULE = '*/1 * * * *';
+const VB_DEP_CRON_BUDGET = 15;
+const VB_DEP_CRON_STALE = 150;
+
+function vb_dep_cron_line(string $domain): string
+{
+    return VB_DEP_CRON_SCHEDULE . ' curl https://' . $domain . '/cronbot/deposit_cron.php';
+}
+
+function vb_dep_cron_heartbeat(PDO $pdo, int $now): void
+{
+    vb_dep_set($pdo, 'deposit_cron_last', (string) $now);
+}
+
+/** true when the cron ran within VB_DEP_CRON_STALE seconds. */
+function vb_dep_cron_healthy(array $s, int $now): bool
+{
+    $last = (int) ($s['deposit_cron_last'] ?? 0);
+    return $last > 0 && $now - $last <= VB_DEP_CRON_STALE;
+}
+
+/** Non-blocking per-database lock so two overlapping cron runs never OCR the same receipt. */
+function vb_dep_cron_lock(PDO $pdo): bool
+{
+    if (!vb_dep_is_mysql($pdo)) {
+        return true;
+    }
+    try {
+        $st = $pdo->query("SELECT GET_LOCK(CONCAT('vbdep_', MD5(CONCAT(IFNULL(DATABASE(), ''), ':virabot_deposit_cron'))), 0)");
+        return (string) $st->fetchColumn() === '1';
+    } catch (Throwable $e) {
+        error_log('vb_dep_cron_lock: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/** OCR queue for one cron run: oldest first, stops at $limit rows or when $budget seconds are used. */
+function vb_dep_cron_ocr(PDO $pdo, callable $process, int $limit = 5, int $budget = VB_DEP_CRON_BUDGET, ?callable $clock = null): int
+{
+    $clock = $clock ?? 'time';
+    $start = $clock();
+    $st = $pdo->prepare("SELECT * FROM Payment_report WHERE receipt_status = 'pending' AND payment_Status = 'waiting' AND receipt_file_id IS NOT NULL ORDER BY receipt_ts ASC LIMIT " . (int) $limit);
+    $st->execute();
+    $n = 0;
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if ($clock() - $start >= $budget) {
+            break;
+        }
+        try {
+            $process($row, $clock());
+        } catch (Throwable $e) {
+            error_log('deposit_cron ocr: ' . get_class($e));
+        }
+        $n++;
+    }
+    return $n;
+}
+
 function vb_dep_global_lock(PDO $pdo, bool $release = false): bool
 {
     if (!vb_dep_is_mysql($pdo)) {
@@ -1258,6 +1392,38 @@ function vb_dep_digits(string $s): string
 }
 
 /**
+ * Receipt amount unit rule (SPEC A2), shared by OCR and typed input. The SMS deposit is always rial and
+ * authoritative; this only decides how to read the CUSTOMER's number.
+ *  - unit printed/typed ⇒ use it (unit_source=printed);
+ *  - unit absent ⇒ accept when the number equals the invoice in rial (unit_source=matched, unit=rial)
+ *    or in toman (×10 = invoice; unit=toman). 10× apart, so the two can never both match;
+ *  - absent and neither matches ⇒ read as toman (unit_source=assumed) so the precheck reports amount_mismatch.
+ * @return array{amount_rial:int,unit:string,unit_source:string}
+ */
+function vb_dep_amount_rule(int $raw, ?string $unit, int $invoiceRial): array
+{
+    if ($unit === 'rial' || $unit === 'toman') {
+        return ['amount_rial' => $unit === 'toman' ? $raw * 10 : $raw, 'unit' => $unit, 'unit_source' => 'printed'];
+    }
+    if ($raw === $invoiceRial) {
+        return ['amount_rial' => $raw, 'unit' => 'rial', 'unit_source' => 'matched'];
+    }
+    if ($raw * 10 === $invoiceRial) {
+        return ['amount_rial' => $raw * 10, 'unit' => 'toman', 'unit_source' => 'matched'];
+    }
+    return ['amount_rial' => $raw * 10, 'unit' => 'toman', 'unit_source' => 'assumed'];
+}
+
+/** Apply vb_dep_amount_rule to an OCR receipt whose unit was not printed (logged by vb_dep_save_receipt). */
+function vb_dep_resolve_receipt_unit(array $r, int $invoiceRial, string $order_id): array
+{
+    if (($r['unit_source'] ?? '') !== 'unknown') {
+        return $r;
+    }
+    return array_merge($r, vb_dep_amount_rule((int) ($r['amount_raw'] ?? $r['amount_rial']), null, $invoiceRial));
+}
+
+/**
  * Typed fallback: line1 amount, line2 [date] time, line3 destination last4, line4 tracking (optional).
  * Amount is accepted when it equals the invoice in toman or in rial (the two can never collide).
  * Without a date the Tehran date of "now" is used; if that lands > $future in the future, yesterday.
@@ -1273,15 +1439,13 @@ function vb_dep_parse_typed(string $text, $priceToman, int $now, int $future = 1
     if (!preg_match('/^[0-9]{3,13}$/', $amt)) {
         return ['ok' => false, 'error' => 'amount'];
     }
-    $invRial = vb_dep_price_rial($priceToman);
-    $a = (int) $amt;
-    if ($a * 10 === $invRial) {
-        $rial = $a * 10;
-    } elseif ($a === $invRial) {
-        $rial = $a;
-    } else {
-        $rial = $a * 10;                        // stated unit is toman; the precheck reports amount_mismatch
+    $unitWord = null;
+    if (preg_match('/(تومان|تومن|toman)/iu', $lines[0])) {
+        $unitWord = 'toman';
+    } elseif (preg_match('/(ریال|rial)/iu', $lines[0])) {
+        $unitWord = 'rial';
     }
+    $amtRule = vb_dep_amount_rule((int) $amt, $unitWord, vb_dep_price_rial($priceToman));
     if (!preg_match('~(\d{1,2}:\d{2}(?::\d{2})?)~', $lines[1], $tm)) {
         return ['ok' => false, 'error' => 'time'];
     }
@@ -1305,7 +1469,9 @@ function vb_dep_parse_typed(string $text, $priceToman, int $now, int $future = 1
     }
     $tracking = isset($lines[3]) ? vp_ref($lines[3]) : '';
     return ['ok' => true, 'receipt' => [
-        'amount_rial' => $rial,
+        'amount_rial' => $amtRule['amount_rial'],
+        'unit' => $amtRule['unit'],
+        'unit_source' => $amtRule['unit_source'],
         'paid_at' => $p['paid_at'],
         'precision' => $p['precision'],
         'dest_last4' => vp_last4($digits),
@@ -1319,7 +1485,10 @@ function vb_dep_parse_typed(string $text, $priceToman, int $now, int $future = 1
 /** Persist a receipt (typed or OCR). Only amount/time/last4/tracking/confidence are stored (§4.6). */
 function vb_dep_save_receipt(PDO $pdo, string $order_id, array $r, string $status, ?string $sha = null): void
 {
-    $keep = array_intersect_key($r, array_flip(['amount_rial', 'paid_at', 'precision', 'dest_last4', 'payer_last4', 'tracking', 'source', 'confidence', 'user_confirmed']));
+    if (in_array($r['unit_source'] ?? '', ['matched', 'assumed'], true)) {
+        error_log('vb_dep unit ' . $order_id . ': ' . ($r['source'] ?? '?') . ' amount read as ' . $r['unit'] . ' (' . $r['unit_source'] . ')');
+    }
+    $keep = array_intersect_key($r, array_flip(['amount_rial', 'unit', 'unit_source', 'paid_at', 'precision', 'dest_last4', 'payer_last4', 'tracking', 'source', 'confidence', 'user_confirmed']));
     $pdo->prepare('UPDATE Payment_report SET receipt_json = ?, receipt_status = ?, receipt_conf = ?' . ($sha !== null ? ', receipt_sha256 = ?' : '') . ' WHERE id_order = ?')
         ->execute(array_merge([json_encode($keep, JSON_UNESCAPED_UNICODE), $status, isset($r['confidence']) ? round((float) $r['confidence'], 3) : null], $sha !== null ? [$sha] : [], [$order_id]));
 }
@@ -1502,6 +1671,7 @@ function vb_dep_process_ocr(PDO $pdo, array $row, int $now, callable $fetch, cal
     if (isset($r['error'])) {
         return $fail('normalize:' . $r['error']);
     }
+    $r = vb_dep_resolve_receipt_unit($r, vb_dep_price_rial($row['price'] ?? 0), $oid);
     $min = is_numeric($s['ocr_min_conf']) ? (float) $s['ocr_min_conf'] : 0.7;
     if ($r['confidence'] < $min) {
         vb_dep_save_receipt($pdo, $oid, $r, 'ocr_confirm', $sha);

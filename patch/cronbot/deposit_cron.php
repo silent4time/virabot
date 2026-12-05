@@ -23,10 +23,15 @@ $textbotlang = languagechange();
 if (!vb_dep_has_table($pdo, 'deposit_events')) {
     return;
 }
+$now = time();
+try {
+    vb_dep_cron_heartbeat($pdo, $now);
+} catch (Throwable $e) {
+    error_log('deposit_cron heartbeat: ' . $e->getMessage());
+}
 $s = vb_dep_settings($pdo, true);
 $auto = vb_dep_on($s, 'deposit_auto');
 $shadow = !$auto && vb_dep_on($s, 'deposit_shadow');
-$now = time();
 try {
     vb_dep_prune($pdo, $now);
 } catch (Throwable $e) {
@@ -35,19 +40,17 @@ try {
 if (!$auto && !$shadow) {
     return;
 }
-// 1) OCR queue (one at a time ⇒ never two concurrent OCR calls for a user)
+// 1) OCR queue: at most 5 per run and ≤ VB_DEP_CRON_BUDGET s, skipped while a previous run still holds the cron lock
 if (vb_dep_on($s, 'ocr_enabled') && trim((string) $s['ocr_endpoint']) !== '') {
-    $st = $pdo->prepare("SELECT * FROM Payment_report WHERE receipt_status = 'pending' AND payment_Status = 'waiting' AND receipt_file_id IS NOT NULL ORDER BY receipt_ts ASC LIMIT 5");
-    $st->execute();
-    $cfg = ['endpoint' => (string) $s['ocr_endpoint'], 'key' => (string) $s['ocr_key'], 'model' => (string) $s['ocr_model']];
-    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        try {
-            vb_dep_process_ocr($pdo, $row, time(), 'vb_dep_fetch_bot_file', function ($bytes, $mime) use ($cfg) {
+    if (vb_dep_cron_lock($pdo)) {
+        $cfg = ['endpoint' => (string) $s['ocr_endpoint'], 'key' => (string) $s['ocr_key'], 'model' => (string) $s['ocr_model']];
+        vb_dep_cron_ocr($pdo, function (array $row, int $t) use ($pdo, $cfg, $shadow) {
+            vb_dep_process_ocr($pdo, $row, $t, 'vb_dep_fetch_bot_file', function ($bytes, $mime) use ($cfg) {
                 return vision_extract_receipt($bytes, $mime, $cfg);
             }, $shadow);
-        } catch (Throwable $e) {
-            error_log('deposit_cron ocr: ' . get_class($e));
-        }
+        });
+    } else {
+        error_log('deposit_cron: previous run still busy, OCR skipped this minute');
     }
 }
 // 2) matcher (also retries «busy» pairs and deposits that arrived before the receipt)

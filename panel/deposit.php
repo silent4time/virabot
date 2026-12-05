@@ -125,6 +125,7 @@ $tok = (string) $s['deposit_api_token'];
     <?php if ($m = get_flash('success')): ?><div class="alert alert-success"><?= $h($m) ?></div><?php endif; ?>
     <?php if ($m = get_flash('error')): ?><div class="alert alert-danger"><?= $h($m) ?></div><?php endif; ?>
     <p>نشانی API: <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php</code> · شناسهٔ فروشگاه: <code dir="ltr"><?= $h($s['deposit_store_id']) ?></code> · توکن: <code dir="ltr"><?= $h(substr($tok, 0, 9)) ?>…</code></p>
+    <?php if (!vb_dep_cron_healthy($s, time())): ?><div class="alert alert-danger">کران واریز در ۲ دقیقهٔ گذشته اجرا نشده است. این کران باید هر دقیقه اجرا شود (OCR رسید و تطبیق واریز با آن انجام می‌شود). یک بار پنل مدیریت ربات را باز کنید تا کران‌ها ثبت شوند، یا این خط را در crontab بگذارید: <code dir="ltr"><?= $h(vb_dep_cron_line((string) $domainhosts)) ?></code></div><?php endif; ?>
     <p>تا آزمون‌های خط واقعی و حالت سایه (دست‌کم ۷ روز و ۳۰ پرداخت بدون خطا) تمام نشده، «تأیید خودکار» را روشن نکنید.</p>
     <?php if ($isOwner): ?>
     <form method="post">
