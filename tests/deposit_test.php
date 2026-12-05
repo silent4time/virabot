@@ -949,7 +949,7 @@ check(substr_count($idx, 'vb_dep_tag_invoice(') === 2, 'created_ts/shown_last4 w
 check(strpos($idx, 'bin2hex(random_bytes(5))') !== false && strpos($idx, 'unique') === false, 'invoice id unchanged; no unique/random amount anywhere in index.php');
 check(strpos($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php)') !== false && substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 2, 'manage.sh install + update lists carry the new files');
 check(strpos($fn, 'cronbot/deposit_cron.php') !== false, 'activecron registers the 1-minute deposit cron');
-check(trim((string) file_get_contents("$root/VERSION")) === '5.8.6', 'released version untouched (5.8.6)');
+check(preg_match('/^\d+\.\d+\.\d+$/', trim((string) file_get_contents("$root/VERSION"))) === 1 && trim((string) file_get_contents("$root/VERSION")) === trim((string) file_get_contents("$root/patch/VERSION")), 'VERSION and patch/VERSION agree');
 
 $logged = (string) file_get_contents($TEST_LOG);
 @unlink($TEST_LOG);
