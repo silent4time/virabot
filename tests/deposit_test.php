@@ -937,6 +937,13 @@ $srcAll = file_get_contents("$root/patch/deposit.php") . $apiSrc . file_get_cont
 preg_match_all('/error_log\((.*)\);/', $srcAll, $logs);
 check(!preg_grep('/\$tok|token\'\]|secret|\$raw|\$sig|ocr_key|\$cfg\[.key|\$headers|Authorization/i', $logs[1]), 'no error_log call takes a token, secret, OCR key, signature, header or raw body');
 
+// ---------------------------------------------------------------- 18) MySQL/MariaDB compatibility (found on the first production deploy)
+// «SHOW … LIKE ?» is a syntax error with native prepares on MariaDB: existence checks must use information_schema.
+$allSql = file_get_contents("$root/patch/deposit.php") . file_get_contents("$root/patch/deposit_api.php") . file_get_contents("$root/panel/deposit.php") . file_get_contents("$root/patch/cronbot/deposit_cron.php");
+check(!preg_match('/prepare\(\s*[\'"]SHOW\b/i', $allSql), 'no prepared SHOW statement (unsupported placeholders on MariaDB)');
+check(!preg_match('/LIMIT\s+\?/i', $allSql), 'no bound LIMIT placeholder (native prepares bind it as a string)');
+check(strpos($allSql, 'information_schema.tables') !== false && strpos($allSql, 'information_schema.columns') !== false, 'table/column existence via information_schema');
+
 // ---------------------------------------------------------------- 12) wiring in the real bot files (static)
 $idx = file_get_contents("$root/patch/index.php");
 $adm = file_get_contents("$root/patch/admin.php");

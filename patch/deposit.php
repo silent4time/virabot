@@ -202,9 +202,10 @@ function vb_dep_has_table(PDO $pdo, string $table): bool
             $st->execute([$table]);
             return (bool) $st->fetchColumn();
         }
-        $st = $pdo->prepare('SHOW TABLES LIKE ?');
+        // information_schema, not «SHOW TABLES LIKE ?»: MariaDB/MySQL refuse placeholders in SHOW (native prepares)
+        $st = $pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
         $st->execute([$table]);
-        return $st->rowCount() > 0;
+        return (int) $st->fetchColumn() > 0;
     } catch (Throwable $e) {
         return false;
     }
@@ -221,9 +222,9 @@ function vb_dep_has_column(PDO $pdo, string $table, string $column): bool
             }
             return false;
         }
-        $st = $pdo->prepare('SHOW COLUMNS FROM `' . preg_replace('/[^A-Za-z0-9_]/', '', $table) . '` LIKE ?');
-        $st->execute([$column]);
-        return $st->rowCount() > 0;
+        $st = $pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?');
+        $st->execute([$table, $column]);
+        return (int) $st->fetchColumn() > 0;
     } catch (Throwable $e) {
         return false;
     }
