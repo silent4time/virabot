@@ -1,6 +1,6 @@
 <?php
 /**
- * Root TTY setup for an NV Panel consumer token.
+ * Root TTY setup for a ViraNet consumer token.
  * Not a web script. The token is read from the terminal with echo off.
  */
 declare(strict_types=1);
@@ -238,7 +238,7 @@ function nvpanel_setup_main(): int
         });
     }
     register_shutdown_function('nvpanel_tty_restore');
-    fwrite(STDOUT, "NV Panel setup. The token is not shown and is not saved until the cached balance read is authenticated.\n");
+    fwrite(STDOUT, "ViraNet setup. The token is not shown and is not saved until the cached balance read is authenticated.\n");
     $dirs = nvpanel_setup_instance_dirs('/etc/virabot/instances');
     if ($dirs === []) {
         fwrite(STDERR, "No registered install was found.\n");
@@ -281,7 +281,7 @@ function nvpanel_setup_main(): int
     $existing = $st->fetch(PDO::FETCH_ASSOC) ?: null;
     $answer = '';
     if ($existing && ($existing['type'] ?? '') === 'nvpanel') {
-        fwrite(STDOUT, "This NV Panel already exists. Type yes to replace only its token and address: ");
+        fwrite(STDOUT, "This ViraNet already exists. Type yes to replace only its token and address: ");
         $answer = rtrim((string) fgets(STDIN), "\r\n");
     }
     $decision = nvpanel_setup_decide($existing, $answer);

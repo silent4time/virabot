@@ -106,7 +106,7 @@ check(nvpanel_price_warning('150000', null) === '', 'unknown wholesale: no warni
 // --- admin screens
 $reply = ['status' => 200, 'body' => json_encode($ok, JSON_UNESCAPED_UNICODE), 'error' => ''];
 $textbotlang = ['Admin' => ['backAdminBtn' => '🏠 بازگشت به منوی مدیریت', 'backMenuBtn' => '▶️ بازگشت به منوی قبل'], 'users' => ['backbtn' => 'x'], 'keyboard' => []];
-$option_nvpanel = '{"keyboard":[[{"text":"📋 محصولات درگاه nvpanel"}]]}';
+$option_nvpanel = '{"keyboard":[[{"text":"📋 محصولات درگاه ViraNet"}]]}';
 $keyboardadmin = '{"keyboard":[[{"text":"admin"}]]}';
 $from_id = 1;
 $adminrulecheck = ['rule' => 'administrator'];

@@ -1,6 +1,6 @@
 <?php
 /**
- * 5.8.6: root-only terminal import of the NV Panel OpenVPN templates.
+ * 5.8.6: root-only terminal import of the ViraNet OpenVPN templates.
  *
  *   sudo virabot nvpanel-ovpn-import
  *
@@ -311,7 +311,7 @@ function nvpanel_ovpn_import_main(): int
         fwrite(STDERR, "Group www-data was not found. Nothing was written.\n");
         return 1;
     }
-    fwrite(STDOUT, "NV Panel OpenVPN templates. The passphrase is not shown and is never saved.\n");
+    fwrite(STDOUT, "ViraNet OpenVPN templates. The passphrase is not shown and is never saved.\n");
     fwrite(STDOUT, "Folder with the .ovpn files (new-1, new-2, old-1..old-8 or s1..s7): ");
     $src = rtrim((string) fgets(STDIN), "\r\n");
     if (!nvpanel_setup_dir_ok($src) || !is_dir($src)) {
@@ -350,7 +350,7 @@ function nvpanel_ovpn_import_main(): int
         fwrite(STDOUT, "Note: auth-nocache lines were removed (they are not used with inline credentials).\n");
     }
     fwrite(STDOUT, 'Saved to ' . NV_OVPN_DIR . " (root:www-data, 0640). Keys inside are not encrypted, so keep this folder private.\n");
-    fwrite(STDOUT, "Turn sending on in the bot: NV Panel settings > " . NV_OVPN_BTN . ".\n");
+    fwrite(STDOUT, "Turn sending on in the bot: ViraNet settings > " . NV_OVPN_BTN . ".\n");
     fwrite(STDOUT, "You can now delete the source folder if you do not need it.\n");
     return 0;
 }

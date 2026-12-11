@@ -1,6 +1,6 @@
 <?php
 /**
- * تأیید خودکار کارت‌به‌کارت با واریز — تنظیمات، QR اتصال ViraPay، آخرین واریزها و حالت سایه.
+ * تأیید خودکار کارت‌به‌کارت با واریز — تنظیمات، QR اتصال ویراپی، آخرین واریزها و حالت سایه.
  * فقط مدیر اصلی (administrator) می‌تواند تغییر دهد. کلیدها هرگز در فرم برگردانده نمی‌شوند.
  */
 require_once __DIR__ . '/inc/config.php';
@@ -73,33 +73,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($act === 'rotate_token' && !empty($_POST['confirm'])) {
         vb_dep_set($pdo, 'deposit_api_token', vb_dep_new_token());
-        flash('success', 'توکن API عوض شد؛ QR جدید را در ViraPay اسکن کنید.');
+        flash('success', 'توکن API عوض شد؛ QR جدید را در ویراپی اسکن کنید.');
     } elseif ($act === 'rotate_secret' && !empty($_POST['confirm'])) {
         vb_dep_set($pdo, 'deposit_sms_secret_prev', (string) $s['deposit_sms_secret']);
         vb_dep_set($pdo, 'deposit_sms_secret_prev_until', (string) (time() + 86400));
         vb_dep_set($pdo, 'deposit_sms_secret', vp1_new_secret());
         flash('success', 'کلید پیامک عوض شد؛ کلید قبلی تا ۲۴ ساعت معتبر می‌ماند.');
     } elseif ($act === 'show_qr') {
-        $payload = [
-            'v' => 1, 't' => 'viracard-dest', 'kind' => 'bot',
-            'store' => (string) $s['deposit_store_id'],
-            'secret' => (string) $s['deposit_sms_secret'],
-            'mac_len' => (int) $s['deposit_mac_len'] === 10 ? 10 : 8,
-            'name' => mb_substr((string) ($_POST['qr_name'] ?? 'ViraBot'), 0, 40, 'UTF-8'),
-            'api' => 'https://' . $domainhosts . '/deposit_api.php/hook',
-        ];
-        if (!empty($_POST['include_token'])) {
-            $payload['token'] = (string) $s['deposit_api_token'];
-        }
-        $qrJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        try {
-            require_once __DIR__ . '/../vendor/autoload.php';
-            $renderer = new \BaconQrCode\Renderer\ImageRenderer(new \BaconQrCode\Renderer\RendererStyle\RendererStyle(320), new \BaconQrCode\Renderer\Image\SvgImageBackEnd());
-            $qrSvg = (new \BaconQrCode\Writer($renderer))->writeString($qrJson);
-        } catch (Throwable $e) {
-            error_log('deposit panel qr: ' . get_class($e));
-            $qrSvg = null;
-        }
+        // one shared builder (patch/deposit.php) for the panel and the bot's «ویراپی» menu
+        $qrJson = vb_dep_qr_payload($s, (string) $domainhosts, (string) ($_POST['qr_name'] ?? 'ویرابات'), !empty($_POST['include_token']));
+        $qrSvg = vb_dep_qr_svg($qrJson);
     }
     if ($qrJson === null) {
         header('Location: deposit.php');
@@ -110,8 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $s = vb_dep_settings($pdo, true);
 $deps = db_fetchAll($pdo, "SELECT id, transport, rial, occurred_at, received_at, status, consumed_by, id_order FROM deposit_events ORDER BY id DESC LIMIT 30");
 $shadow = db_fetchAll($pdo, "SELECT d.id_order, d.deposit_id, d.outcome, d.reason, d.at, p.payment_Status, p.confirmed_by FROM deposit_shadow d LEFT JOIN Payment_report p ON p.id_order = d.id_order ORDER BY d.at DESC LIMIT 50");
-$pageTitle = 'تأیید خودکار با واریز';
-$activeNav = 'settings';
+$pageTitle = 'ویراپی — تأیید خودکار با واریز';
+$activeNav = 'viraypay';
 include __DIR__ . '/inc/layout_head.php';
 $on = function ($k) use ($s) {
     return vb_dep_on($s, $k) ? 'checked' : '';
@@ -119,7 +102,7 @@ $on = function ($k) use ($s) {
 $tok = (string) $s['deposit_api_token'];
 ?>
 <div class="card fade-up" style="margin-top:14px">
-  <div class="card-head"><div class="card-title">🏦 تأیید خودکار کارت‌به‌کارت با واریز</div></div>
+  <div class="card-head"><div class="card-title">🏦 ویراپی — تأیید خودکار با واریز</div></div>
   <div class="card-body">
     <?php if ($m = get_flash('success')): ?><div class="alert alert-success"><?= $h($m) ?></div><?php endif; ?>
     <?php if ($m = get_flash('error')): ?><div class="alert alert-danger"><?= $h($m) ?></div><?php endif; ?>
@@ -151,9 +134,9 @@ $tok = (string) $s['deposit_api_token'];
     <hr>
     <form method="post" style="display:inline">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="show_qr">
-      <label>نام: <input type="text" name="qr_name" value="ViraBot" maxlength="40"></label>
+      <label>نام: <input type="text" name="qr_name" value="ویرابات" maxlength="40"></label>
       <label><input type="checkbox" name="include_token" value="1" checked> شامل توکن API</label>
-      <button class="btn btn-ghost" type="submit">نمایش QR اتصال ViraPay</button>
+      <button class="btn btn-ghost" type="submit">نمایش QR اتصال به ویراپی</button>
     </form>
     <form method="post" style="display:inline" onsubmit="return confirm('توکن عوض شود؟ ViraPay باید دوباره اسکن کند.')">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="rotate_token"><input type="hidden" name="confirm" value="1">
@@ -166,7 +149,8 @@ $tok = (string) $s['deposit_api_token'];
     <?php endif; ?>
     <?php if ($qrSvg !== null): ?>
       <div style="margin-top:12px;background:#fff;display:inline-block;padding:8px"><?= $qrSvg ?></div>
-      <p>⚠️ این QR کلید محرمانه است: از آن عکس نگیرید و برای کسی نفرستید. با تازه کردن صفحه پنهان می‌شود.</p>
+      <p>نشانی وب‌هوک و توکن با اسکن این QR در ویراپی پر می‌شوند.</p>
+      <p>⚠️ این QR توکن محرمانه دارد: از آن عکس نگیرید و برای کسی نفرستید. با تازه کردن صفحه پنهان می‌شود.</p>
     <?php elseif ($qrJson !== null): ?>
       <p>ساخت QR ممکن نشد.</p>
     <?php endif; ?>

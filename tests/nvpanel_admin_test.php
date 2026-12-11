@@ -34,7 +34,7 @@ $textbotlang = [
     'users' => ['backbtn' => '🏠 بازگشت به منوی اصلی'],
     'keyboard' => ['panelFeatureStatus' => '⚙️ وضعیت قابلیت ها پنل', 'panelName' => '✍️ نام پنل', 'deletePanel' => '❌ حذف پنل', 'editPanelUrl' => '🔗 ویرایش آدرس پنل'],
 ];
-$option_nvpanel = '{"keyboard":[[{"text":"شناسه محصول nvpanel"}],[{"text":"🏠 بازگشت به منوی مدیریت"},{"text":"▶️ بازگشت به منوی قبل"}]]}';
+$option_nvpanel = '{"keyboard":[[{"text":"شناسه محصول ViraNet"}],[{"text":"🏠 بازگشت به منوی مدیریت"},{"text":"▶️ بازگشت به منوی قبل"}]]}';
 $keyboardadmin = '{"keyboard":[[{"text":"admin"}]]}';
 $from_id = 1;
 $adminrulecheck = ['rule' => 'administrator'];
@@ -84,7 +84,7 @@ check(!nvpanel_is_nav_text(''), 'empty is not nav');
 check(nvpanel_is_panel_action_text('✍️ نام پنل') && !nvpanel_is_panel_action_text('c716 19'), 'panel action labels recognized');
 
 // opening prompt
-check(run('شناسه محصول nvpanel', 'home') === true, 'id button handled');
+check(run('شناسه محصول ViraNet', 'home') === true, 'id button handled');
 check($steps === ['nvpanel_product_map'], 'id button sets mapping step');
 check($sent[0]['kb'] === $option_nvpanel, 'prompt keeps nv panel keyboard with back buttons');
 check(said('<code>c716</code>') && said('ثبت‌نشده') && said('<code>c716 19</code>'), 'prompt lists product codes and example');
@@ -117,7 +117,7 @@ check(run('c716 19', 'home') === false, 'mapping text outside the step is ignore
 
 // non-admin
 $adminrulecheck = ['rule' => 'seller'];
-check(run('شناسه محصول nvpanel', 'home') === false, 'non-administrator ignored');
+check(run('شناسه محصول ViraNet', 'home') === false, 'non-administrator ignored');
 $adminrulecheck = ['rule' => 'administrator'];
 
 // source: first-open menu has an nvpanel branch before the Marzban fallback

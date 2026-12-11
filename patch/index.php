@@ -1888,7 +1888,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $nameloc['username'], $prodcut['code_product'], $marzban_list_get['code_panel']);
     if (!empty($extend['_nvpanel_hold'])) {
-        sendmessage($from_id, 'تمدید nvpanel هنوز قطعی نیست. مبلغ برنگشته و درخواست تازه زده نمی‌شود.', null, 'HTML');
+        sendmessage($from_id, 'تمدید ViraNet هنوز قطعی نیست. مبلغ برنگشته و درخواست تازه زده نمی‌شود.', null, 'HTML');
         return;
     }
     if (!empty($extend['status']) && function_exists('vb_sync_renewed')) vb_sync_renewed($marzban_list_get['name_panel'], $nameloc['username'], $from_id);
@@ -3145,7 +3145,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
     $stmt->execute([$from_id, $randomString, $username_ac, $date, $marzban_list_get['name_panel'], $info_product['name_product'], $info_product['price_product'], $marzban_list_get['val_usertest'], $marzban_list_get['time_usertest'], $Status, $notifctions]);
     $dataoutput = array('username' => null, 'msg' => '');
     if (($marzban_list_get['type'] ?? '') === 'nvpanel') {
-        $dataoutput['msg'] = 'اکانت تست برای nvpanel پشتیبانی نمی‌شود.';
+        $dataoutput['msg'] = 'اکانت تست برای ViraNet پشتیبانی نمی‌شود.';
     } elseif (($marzban_list_get['type'] ?? '') === 'connectix' && function_exists('connectix_create_client')) {
         $cxPlan = '';
         if (!empty($user['Processing_value_tow']) && $user['Processing_value_tow'] !== 'getextenduser') {
@@ -4361,7 +4361,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
             sendmessage($from_id, $textcreatuser, $Shoppinginfo, 'HTML');
         }
     } elseif (($marzban_list_get['type'] ?? '') === 'nvpanel' || !empty($dataoutput['_nvpanel'])) {
-        // 5.8.4: wallet purchase now delivers the NV Panel password too (same text as the paid flow).
+        // 5.8.4: wallet purchase now delivers the ViraNet password too (same text as the paid flow).
         $msg = function_exists('nvpanel_message')
             ? nvpanel_message((string) $dataoutput['username'], (string) ($dataoutput['_nv_password'] ?? ''), 'فعال', null)
             : $textcreatuser;
@@ -7454,7 +7454,7 @@ if (isset($update['message']['successful_payment'])) {
     update("user", "Balance", $Balance_Low_user, "id", $from_id);
     $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $usernamePanelExtends, $prodcut['code_product'], $marzban_list_get['code_panel']);
     if (!empty($extend['_nvpanel_hold'])) {
-        sendmessage($from_id, 'تمدید nvpanel هنوز قطعی نیست. مبلغ برنگشته و درخواست تازه زده نمی‌شود.', null, 'HTML');
+        sendmessage($from_id, 'تمدید ViraNet هنوز قطعی نیست. مبلغ برنگشته و درخواست تازه زده نمی‌شود.', null, 'HTML');
         return;
     }
     if (!empty($extend['status']) && function_exists('vb_sync_renewed')) vb_sync_renewed($marzban_list_get['name_panel'], $usernamePanelExtends, $from_id);

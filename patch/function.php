@@ -1095,7 +1095,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         );
         $dataoutput = vb_sync_create_user($ManagePanel, $marzban_list_get['name_panel'], $info_product['code_product'], $username_ac, $datac, $Balance_id['id']);
         if (!empty($dataoutput['_nvpanel_hold'])) {
-            sendmessage($Balance_id['id'], "پرداخت ثبت شد ولی ساخت سرویس nvpanel هنوز قطعی نیست.\nمبلغ برنگشته و خرید تازه‌ای زده نمی‌شود.\n" . ($dataoutput['msg'] ?? ''), $keyboard, 'HTML');
+            sendmessage($Balance_id['id'], "پرداخت ثبت شد ولی ساخت سرویس ViraNet هنوز قطعی نیست.\nمبلغ برنگشته و خرید تازه‌ای زده نمی‌شود.\n" . ($dataoutput['msg'] ?? ''), $keyboard, 'HTML');
             return;
         }
         if ($dataoutput['username'] == null) {
@@ -1393,7 +1393,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $nameloc['username'], $prodcut['code_product'], $marzban_list_get['code_panel']);
         if (!empty($extend['_nvpanel_hold'])) {
-            sendmessage($Balance_id['id'], "پرداخت تمدید ثبت شد ولی نتیجه nvpanel هنوز قطعی نیست. مبلغ برنگشته و تمدید تازه زده نمی‌شود.", $keyboard, 'HTML');
+            sendmessage($Balance_id['id'], "پرداخت تمدید ثبت شد ولی نتیجه ViraNet هنوز قطعی نیست. مبلغ برنگشته و تمدید تازه زده نمی‌شود.", $keyboard, 'HTML');
             return false;
         }
         if (!empty($extend['status']) && function_exists('vb_sync_renewed')) vb_sync_renewed($marzban_list_get['name_panel'], $nameloc['username'], $Balance_id['id']);

@@ -72,7 +72,7 @@ check($n === 1, 'cron OCR queue query runs on MariaDB');
 vb_dep_set($pdo, 'deposit_auto', 'off');
 [$code, $out] = vb_dep_handle_confirm($pdo, ['store' => $s1['deposit_store_id'], 'transport' => 'https', 'sms_id' => 'z', 'rial' => 3000000, 'occurred_at' => time() - 10], time());
 check($code === 200 && $out['result'] === 'stored', 'handle_confirm stores on MariaDB');
-$p = vb_dep_ping($pdo, '5.8.9', time());
+$p = vb_dep_ping($pdo, '5.9.0', time());
 check(($p['store'] ?? '') === $s1['deposit_store_id'], 'ping');
 // ViraPay 2.2.4 routes on MariaDB: /hook payment (adapter lookup without occurred_at), busy-free retry, read-only /inquiry
 $pdo->exec('DELETE FROM deposit_events');

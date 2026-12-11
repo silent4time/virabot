@@ -125,6 +125,10 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('card') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutSearchBoxPlaceholder'] ?></span>
           </a>
+          <a href="deposit.php" class="nav-item <?= $activeNav === 'viraypay' ? 'active' : '' ?>"
+            title="ویراپی — تأیید خودکار با واریز">
+            <span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">ویراپی</span>
+          </a>
           <a href="keyboard.php" class="nav-item <?= $activeNav === 'keyboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleKeyboard'] ?>">
             <span class="nav-icon">

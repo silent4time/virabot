@@ -1132,8 +1132,143 @@ $inqSrc = substr(file_get_contents("$root/patch/deposit.php"), strpos(file_get_c
 $inqSrc = substr($inqSrc, 0, strpos($inqSrc, 'function vb_dep_virapay_result'));
 check(!preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|exec\(|vb_dep_store_deposit|vb_dep_event_record|vb_payment_confirm|vb_dep_set\(|vb_dep_match_run)/i', $inqSrc), 'vb_dep_inquiry source contains no write call');
 $pnl2 = file_get_contents("$root/panel/deposit.php");
-check(strpos($pnl2, "'api' => 'https://' . \$domainhosts . '/deposit_api.php/hook'") !== false && strpos($pnl2, '/deposit_api.php/inquiry') !== false, 'panel: QR api URL and displayed webhook/inquiry URLs');
+check(strpos($pnl2, 'vb_dep_qr_payload(') !== false && strpos($pnl2, '/deposit_api.php/hook') !== false && strpos($pnl2, '/deposit_api.php/inquiry') !== false, 'panel: QR built by the shared helper; webhook and inquiry URLs displayed');
 $set('deposit_match_mode', 'receipt');
+
+// ---------------------------------------------------------------- 20) «ویراپی»: shared QR payload, bot menu, web panel link, ViraNet rename
+function createqrcode($contents)
+{
+    $GLOBALS['QR_LAST'] = $contents;
+    return new class {
+        public function getString(): string
+        {
+            return "\x89PNG-stub";
+        }
+    };
+}
+$wipe();
+$set('deposit_api_enabled', 'on');
+$sq = vb_dep_settings($pdo, true);
+$qj = vb_dep_qr_payload($sq, 'bot.example.com');
+$qa = json_decode($qj, true);
+check(array_keys($qa) === ['v', 't', 'kind', 'name', 'api', 'token'], 'QR payload keys are exactly v,t,kind,name,api,token');
+check($qa['v'] === 1 && $qa['t'] === 'virapay-hook' && $qa['kind'] === 'bot' && is_string($qa['name']) && $qa['api'] === 'https://bot.example.com/deposit_api.php/hook' && $qa['token'] === $sq['deposit_api_token'], 'QR payload types and values (v=1 int, t=virapay-hook, kind=bot, api=/hook, token)');
+check(strlen($qj) <= 600 && strlen($qj) > 0, 'QR payload ≤ 600 bytes (' . strlen($qj) . ')');
+check(strlen($qa['token']) >= 16 && !preg_match('/\s/', $qa['token']) && strpos($qa['api'], '@') === false && strncmp($qa['api'], 'https://', 8) === 0, 'QR token ≥16 chars without whitespace; api is https without credentials');
+check(strpos($qj, $sq['deposit_sms_secret']) === false && strpos($qj, 'secret') === false && strpos($qj, 'mac_len') === false && strpos($qj, 'store') === false && strpos($qj, $sq['deposit_store_id']) === false, 'QR leaks no secret / mac_len / store');
+$long = vb_dep_qr_payload($sq, 'bot.example.com', str_repeat('ب', 80));
+check(mb_strlen(json_decode($long, true)['name'], 'UTF-8') === 40 && strlen($long) <= 600, 'QR name is cut to 40 characters and the payload stays ≤ 600 bytes');
+check(!array_key_exists('token', json_decode(vb_dep_qr_payload($sq, 'bot.example.com', 'x', false), true)), 'QR without token omits the key');
+check(vb_dep_hook_urls('a.b')['inquiry'] === 'https://a.b/deposit_api.php/inquiry', 'inquiry URL helper');
+// actions
+$set('deposit_auto', 'off');
+$set('deposit_shadow', 'off');
+$set('deposit_match_mode', 'receipt');
+$pdo->exec("UPDATE PaySetting SET ValuePay = 'offauto' WHERE NamePay = 'autoconfirmcart'");
+vb_dep_admin_apply($pdo, 'api');
+check(vb_dep_settings($pdo, true)['deposit_api_enabled'] === 'off', 'action api toggles deposit_api_enabled');
+vb_dep_admin_apply($pdo, 'api');
+vb_dep_admin_apply($pdo, 'shadow');
+check(vb_dep_settings($pdo, true)['deposit_shadow'] === 'on' && vb_dep_settings($pdo, true)['deposit_api_enabled'] === 'on', 'action shadow toggles deposit_shadow');
+vb_dep_admin_apply($pdo, 'mode');
+check(vb_dep_settings($pdo, true)['deposit_match_mode'] === 'single', 'action mode receipt → single');
+vb_dep_admin_apply($pdo, 'mode');
+check(vb_dep_settings($pdo, true)['deposit_match_mode'] === 'receipt', 'action mode single → receipt');
+$r = vb_dep_admin_apply($pdo, 'auto');
+check($r['confirm'] === 'auto' && vb_dep_settings($pdo, true)['deposit_auto'] === 'off', 'turning auto-confirm on needs an explicit confirmation first');
+vb_dep_admin_apply($pdo, 'auto_ok');
+check(vb_dep_settings($pdo, true)['deposit_auto'] === 'on', 'confirmed ⇒ deposit_auto on');
+vb_dep_admin_apply($pdo, 'auto');
+check(vb_dep_settings($pdo, true)['deposit_auto'] === 'off', 'turning auto-confirm off needs no confirmation');
+$pdo->exec("UPDATE PaySetting SET ValuePay = 'onauto' WHERE NamePay = 'autoconfirmcart'");
+$r1 = vb_dep_admin_apply($pdo, 'auto');
+$r2 = vb_dep_admin_apply($pdo, 'auto_ok');
+check(!$r1['ok'] && !$r2['ok'] && vb_dep_settings($pdo, true)['deposit_auto'] === 'off', 'legacy autoconfirmcart=onauto blocks deposit_auto (both steps)');
+$pdo->exec("UPDATE PaySetting SET ValuePay = 'offauto' WHERE NamePay = 'autoconfirmcart'");
+$tokBefore = vb_dep_settings($pdo, true)['deposit_api_token'];
+$r = vb_dep_admin_apply($pdo, 'rot');
+check($r['confirm'] === 'rot' && vb_dep_settings($pdo, true)['deposit_api_token'] === $tokBefore, 'token rotation asks for confirmation first');
+$r = vb_dep_admin_apply($pdo, 'rot_ok');
+$tokAfter = vb_dep_settings($pdo, true)['deposit_api_token'];
+check($tokAfter !== $tokBefore && preg_match('/^vbdep_[0-9a-f]{32}$/', $tokAfter) === 1 && strpos(json_encode($r), $tokAfter) === false, 'rotated token is new, well-formed and never echoed in the reply');
+$before = $snap();
+foreach (['deposit_tol', 'deposit_margin', 'ocr_min_conf', 'x', '../'] as $bad) {
+    vb_dep_admin_apply($pdo, $bad);
+}
+check($snap() === $before, 'no action can touch thresholds or unknown settings');
+// screen
+$scr = vb_dep_admin_screen($pdo, 'bot.example.com');
+$kbj = json_decode($scr['kb'], true);
+$cbs = [];
+foreach ($kbj['inline_keyboard'] as $row) {
+    foreach ($row as $b) {
+        $cbs[] = $b['callback_data'] ?? ('url:' . $b['url']);
+    }
+}
+check(strpos($scr['text'], 'https://bot.example.com/deposit_api.php/hook') !== false && strpos($scr['text'], 'https://bot.example.com/deposit_api.php/inquiry') !== false && strpos($scr['text'], $tokAfter) === false && strpos($scr['text'], $sq['deposit_sms_secret']) === false, 'bot screen shows both URLs, never the token or secret');
+check(!array_diff(['vpay_api', 'vpay_shadow', 'vpay_auto', 'vpay_mode', 'vpay_qr', 'vpay_rot', 'url:https://bot.example.com/panel/deposit.php', 'admin'], $cbs), 'bot screen has the switches, QR, rotate, panel link and back');
+foreach ($cbs as $cb) {
+    check(strlen($cb) <= 64, "callback_data ≤ 64 bytes: $cb");
+}
+// handler
+function vp_run(string $data, string $rule = 'administrator'): bool
+{
+    global $datain, $adminrulecheck, $domainhosts, $callback_query_id;
+    $datain = $data;
+    $adminrulecheck = ['rule' => $rule];
+    $domainhosts = 'bot.example.com';
+    $callback_query_id = 'cbq1';
+    reset_calls();
+    return vb_dep_admin_handle();
+}
+check(vp_run('vpay_menu') === true && count($CALLS['edit']) === 1 && strpos($CALLS['edit'][0]['text'], 'ویراپی') !== false, 'vpay_menu edits the message with the «ویراپی» screen');
+check(vp_run('vpay_menu', 'support') === false && vp_run('vpay_api', 'Seller') === false && $CALLS['edit'] === [] && $CALLS['tg'] === [], 'non-administrators are ignored');
+check(vp_run('other_cb') === false && vp_run('') === false, 'unrelated callbacks are not handled');
+$before = vb_dep_settings($pdo, true)['deposit_shadow'];
+vp_run('vpay_shadow');
+check(vb_dep_settings($pdo, true)['deposit_shadow'] !== $before && count($CALLS['edit']) === 1, 'vpay_shadow toggles and refreshes the screen');
+vp_run('vpay_auto');
+check(vb_dep_settings($pdo, true)['deposit_auto'] === 'off' && strpos($CALLS['edit'][0]['text'], 'روشن شود؟') !== false && strpos($CALLS['edit'][0]['kb'], 'vpay_auto_ok') !== false, 'vpay_auto shows the confirmation first');
+vp_run('vpay_auto_ok');
+check(vb_dep_settings($pdo, true)['deposit_auto'] === 'on', 'vpay_auto_ok turns auto-confirm on');
+vp_run('vpay_auto');
+$tokBefore = vb_dep_settings($pdo, true)['deposit_api_token'];
+vp_run('vpay_rot_ok');
+check(vb_dep_settings($pdo, true)['deposit_api_token'] !== $tokBefore && strpos(json_encode($CALLS), vb_dep_settings($pdo, true)['deposit_api_token']) === false, 'vpay_rot_ok rotates the token and no message contains it');
+$QR_LAST = null;
+vp_run('vpay_qr');
+$ph = null;
+foreach ($CALLS['tg'] as $c) {
+    if ($c['m'] === 'sendphoto') {
+        $ph = $c['d'];
+    }
+}
+check($ph !== null && (string) $ph['chat_id'] === '555' && $ph['photo'] instanceof CURLFile && !empty($ph['protect_content']) && json_decode($QR_LAST, true)['t'] === 'virapay-hook' && json_decode($QR_LAST, true)['token'] === vb_dep_settings($pdo, true)['deposit_api_token'], 'vpay_qr sends the QR photo (protected, to the admin only) built from the shared payload');
+check(strpos(json_encode($ph['caption']), vb_dep_settings($pdo, true)['deposit_api_token']) === false && strpos($ph['caption'], 'پاک') !== false, 'QR caption warns and never prints the token');
+vp_run('vpay_del');
+check(count($CALLS['del']) === 1, 'vpay_del deletes the QR message');
+// wiring (static)
+$admSrc = file_get_contents("$root/patch/admin.php");
+check(substr_count($admSrc, "'callback_data' => \"vpay_menu\"") === 2 && strpos($admSrc, "vb_dep_admin_handle()") !== false && strpos($admSrc, 'vb_dep_admin_handle()') < strpos($admSrc, "if (in_array(\$text, \$textadmin)"), '«ویراپی» button in both «💎 مالی» keyboards; handler runs before the admin menu logic');
+foreach (['panel/inc/layout_head.php', 'base/panel/inc/layout_head.php'] as $lh) {
+    $lhs = file_get_contents("$root/$lh");
+    check(strpos($lhs, 'href="deposit.php"') !== false && strpos($lhs, "\$activeNav === 'viraypay'") !== false && strpos($lhs, '>ویراپی<') !== false, "web panel sidebar «ویراپی» link in $lh");
+}
+$pnl3 = file_get_contents("$root/panel/deposit.php");
+check(strpos($pnl3, "\$activeNav = 'viraypay'") !== false && strpos($pnl3, 'ویراپی — تأیید خودکار با واریز') !== false && strpos($pnl3, 'vb_dep_qr_svg(') !== false && strpos($pnl3, 'viracard-dest') === false, 'panel page: Persian title, active nav, shared QR helpers, old payload gone');
+check(strpos($ms, 'deposit_api.php deposit.php') !== false, 'deposit.php stays in the install lists');
+// ViraNet rename: user-facing text only; internals untouched
+$ui = '';
+foreach (array_merge(glob("$root/patch/*.php"), glob("$root/patch/cronbot/*.php")) as $f) {
+    $ui .= file_get_contents($f);
+}
+check(strpos($ui, 'NV Panel') === false, 'no «NV Panel» left in patch/');
+check(strpos(file_get_contents("$root/patch/keyboard.php"), "['text' => 'ViraNet', 'callback_data' => 'typepanel#nvpanel']") !== false, 'panel-type button shows ViraNet but keeps callback typepanel#nvpanel');
+check(file_exists("$root/patch/nvpanel.php") && file_exists("$root/patch/nvpanel_ovpn.php") && file_exists("$root/patch/nvpanel_setup.php") && file_exists("$root/patch/nvpanel_ovpn_import.php") && strpos($ms, 'nvpanel.php nvpanel_ovpn.php') !== false, 'internal nvpanel file names unchanged');
+check(strpos(file_get_contents("$root/manage.sh"), 'nvpanel-setup)') !== false && strpos(file_get_contents("$root/manage.sh"), 'nvpanel-ovpn-import)') !== false, 'CLI commands nvpanel-setup / nvpanel-ovpn-import unchanged');
+check(strpos($admSrc, 'sudo virabot nvpanel-setup') !== false && strpos(file_get_contents("$root/patch/nvpanel.php"), 'function nvpanel_admin_handle') !== false && strpos(file_get_contents("$root/patch/nvpanel_ovpn.php"), 'nvpanel_ovpn_files') !== false && strpos($ui, "'nvpanel'") !== false, 'internal identifiers, DB keys and panel type nvpanel unchanged');
+check(strpos(file_get_contents("$root/patch/nvpanel.php"), "const NV_CATALOG_BTN = '📋 محصولات درگاه ViraNet'") !== false, 'catalog button text renamed to ViraNet');
+check(strpos($admSrc, 'تنظیمات پنل ViraNet') !== false, 'bot panel settings heading says ViraNet');
 
 $logged = (string) file_get_contents($TEST_LOG);
 @unlink($TEST_LOG);

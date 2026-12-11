@@ -14,6 +14,8 @@ if (function_exists('vb_update_admin_handle') && vb_update_admin_handle())
     return;
 if (function_exists('nvpanel_admin_handle') && nvpanel_admin_handle())
     return;
+if (function_exists('vb_dep_admin_handle') && vb_dep_admin_handle())
+    return;
 $domainhostsEscaped = htmlspecialchars($domainhosts, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
 $miniAppInstructionText = sprintf($textbotlang['Admin']['adminphp']['msg_mini_app_instruction'], $domainhostsEscaped);
@@ -723,7 +725,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     if ($typepanel === 'nvpanel') {
         update("user", "Processing_value", "{}", "id", $from_id);
         step('home', $from_id);
-        sendmessage($from_id, "توکن nvpanel را در ربات نفرستید.\nروی خود سرور، در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>\nپنل بعد از ثبت، خاموش می‌ماند تا بعداً جداگانه فعال شود.", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "توکن ViraNet را در ربات نفرستید.\nروی خود سرور، در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>\nپنل بعد از ثبت، خاموش می‌ماند تا بعداً جداگانه فعال شود.", $keyboardadmin, 'HTML');
         return;
     }
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['addPanelName'], $backadmin, 'HTML');
@@ -735,7 +737,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     if (($userdata['type'] ?? '') === 'nvpanel') {
         update("user", "Processing_value", "{}", "id", $from_id);
         step('home', $from_id);
-        sendmessage($from_id, "ثبت nvpanel فقط با <code>sudo virabot nvpanel-setup</code> است.", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "ثبت ViraNet فقط با <code>sudo virabot nvpanel-setup</code> است.", $keyboardadmin, 'HTML');
         return;
     }
     if (in_array($text, $marzban_list)) {
@@ -759,7 +761,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     if (($userdata['type'] ?? '') === 'nvpanel') {
         update("user", "Processing_value", "{}", "id", $from_id);
         step('home', $from_id);
-        sendmessage($from_id, "ثبت nvpanel فقط با <code>sudo virabot nvpanel-setup</code> است.", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "ثبت ViraNet فقط با <code>sudo virabot nvpanel-setup</code> است.", $keyboardadmin, 'HTML');
         return;
     }
     if (!filter_var($text, FILTER_VALIDATE_URL)) {
@@ -791,7 +793,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     if (($userdata['type'] ?? '') === 'nvpanel') {
         update("user", "Processing_value", "{}", "id", $from_id);
         step('home', $from_id);
-        sendmessage($from_id, "ثبت nvpanel فقط با <code>sudo virabot nvpanel-setup</code> است.", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "ثبت ViraNet فقط با <code>sudo virabot nvpanel-setup</code> است.", $keyboardadmin, 'HTML');
         return;
     }
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['getPassword'], $backadmin, 'HTML');
@@ -845,7 +847,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     if (($userdata['type'] ?? '') === 'nvpanel') {
         update("user", "Processing_value", "{}", "id", $from_id);
         step('home', $from_id);
-        sendmessage($from_id, "پنل nvpanel از گفتگو ساخته نمی‌شود و توکن ذخیره نشد. در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "پنل ViraNet از گفتگو ساخته نمی‌شود و توکن ذخیره نشد. در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
         return;
     }
     savedata("save", "limitpanel", $text);
@@ -4416,7 +4418,7 @@ $cfgBody2 = preg_replace(
     } elseif ($marzban_list_get['type'] == "eylan") {
         sendmessage($from_id, "تنظیمات پنل ایلان", $option_eylan, 'HTML');
     } elseif ($marzban_list_get['type'] == "nvpanel") {
-        sendmessage($from_id, "تنظیمات پنل NV Panel", $option_nvpanel, 'HTML');
+        sendmessage($from_id, "تنظیمات پنل ViraNet", $option_nvpanel, 'HTML');
     } else {
         sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_select_3'], $optionMarzban, 'HTML');
     }
@@ -4445,7 +4447,7 @@ $cfgBody2 = preg_replace(
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
     if (($typepanel['type'] ?? '') === 'nvpanel') {
         step('home', $from_id);
-        sendmessage($from_id, "نشانی nvpanel از گفتگو عوض نمی‌شود. در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "نشانی ViraNet از گفتگو عوض نمی‌شود. در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
         return;
     }
     if (!filter_var($text, FILTER_VALIDATE_URL)) {
@@ -4476,7 +4478,7 @@ $cfgBody2 = preg_replace(
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
     if (($typepanel['type'] ?? '') === 'nvpanel') {
         step('home', $from_id);
-        sendmessage($from_id, "نشانی nvpanel از گفتگو عوض نمی‌شود. در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "نشانی ViraNet از گفتگو عوض نمی‌شود. در ترمینال ریشه:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
         return;
     }
     if ($typepanel['type'] == "x-ui_single") {
@@ -4572,7 +4574,7 @@ $cfgBody2 = preg_replace(
 } elseif (($text == $textbotlang['keyboard']['editPassword'] || $text == '🔑 ویرایش کلید API') && $adminrulecheck['rule'] == "administrator") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
     if (($typepanel['type'] ?? '') === 'nvpanel') {
-        sendmessage($from_id, "توکن nvpanel را در ربات نفرستید. تعویض فقط با <code>sudo virabot nvpanel-setup</code> و تأیید yes است.", $keyboardadmin, 'HTML');
+        sendmessage($from_id, "توکن ViraNet را در ربات نفرستید. تعویض فقط با <code>sudo virabot nvpanel-setup</code> و تأیید yes است.", $keyboardadmin, 'HTML');
         return;
     }
     sendmessage($from_id, $textbotlang['Admin']['managepanel']['getPasswordNew'], $backadmin, 'HTML');
@@ -7758,6 +7760,9 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
             [
                 ['text' => $textbotlang['keyboard']['walletAddress'], 'callback_data' => "walletaddress"],
             ],
+            [
+                ['text' => '🏦 ویراپی', 'callback_data' => "vpay_menu"],
+            ],
         ]
     ]);
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['msg_manage_gateway'], $Bot_Status, 'HTML');
@@ -7995,6 +8000,9 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
             ],
             [
                 ['text' => $textbotlang['keyboard']['walletAddress'], 'callback_data' => "walletaddress"],
+            ],
+            [
+                ['text' => '🏦 ویراپی', 'callback_data' => "vpay_menu"],
             ],
         ]
     ]);
@@ -9771,7 +9779,7 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
     }
     deletemessage($from_id, $message_id);
     if (($marzban_list_get['type'] ?? '') === 'nvpanel') {
-        sendmessage($from_id, 'تمدید دستی با حجم دلخواه برای nvpanel پشتیبانی نمی‌شود.', null, 'HTML');
+        sendmessage($from_id, 'تمدید دستی با حجم دلخواه برای ViraNet پشتیبانی نمی‌شود.', null, 'HTML');
         return;
     }
     $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $nameloc['username'], $prodcut['code_product'], $marzban_list_get['code_panel']);
