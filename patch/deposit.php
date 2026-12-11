@@ -1670,6 +1670,9 @@ function vb_dep_handle_confirm(PDO $pdo, array $body, int $now, array $opts = []
         if ($d && $d['status'] === 'consumed' && ($d['consumed_by'] ?? '') === 'auto') {
             $result = 'confirmed';
             $base['id_order'] = $d['id_order'];
+        } elseif (!empty($opts['report_busy']) && vb_dep_run_busy($run, $stored['id'])) {
+            // the deposit is durable; the client may retry, and the 1-minute cron finishes the match anyway
+            $result = 'busy';
         } else {
             foreach ($run['results'] as $r) {
                 if (($r['status'] ?? '') === 'ambiguous' && vb_dep_on($s, 'deposit_auto')) {
@@ -1681,6 +1684,20 @@ function vb_dep_handle_confirm(PDO $pdo, array $body, int $now, array $opts = []
         }
     }
     return [200, array_merge($base, ['result' => $result])];
+}
+
+/** True when the matcher could not run for this deposit because a lock was busy (global matcher lock or the invoice claim lock). */
+function vb_dep_run_busy(array $run, int $depositId): bool
+{
+    if (($run['error'] ?? '') === 'busy') {
+        return true;
+    }
+    foreach (($run['results'] ?? []) as $r) {
+        if (($r['confirm'] ?? '') === 'busy' && isset($r['deposit']) && (int) $r['deposit'] === $depositId) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** True when the deposit is a candidate of an invoice that the matcher marked ambiguous. */
@@ -1724,6 +1741,212 @@ function vb_dep_ping(PDO $pdo, string $version, int $now): array
         'capabilities' => ['confirm_by_deposit', 'list_pending'],
         'server_time' => $now,
     ];
+}
+
+/* ------------------------------------------------------------------ ViraPay 2.2.4 webhook protocol (/hook, /inquiry) */
+
+/**
+ * Which API route a request is for: 'hook' | 'inquiry' (ViraPay 2.2.4, PATH_INFO) or one of the legacy
+ * ?action= names. A path suffix wins over ?action=. Anything else ⇒ null (404).
+ */
+function vb_dep_api_route(array $server, array $query): ?string
+{
+    $path = (string) ($server['PATH_INFO'] ?? '');
+    if ($path === '') {
+        $uri = (string) parse_url((string) ($server['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        $i = strpos($uri, 'deposit_api.php/');
+        $path = $i === false ? '' : substr($uri, $i + strlen('deposit_api.php'));
+    }
+    if ($path !== '') {
+        $p = rtrim($path, '/');
+        return $p === '/hook' ? 'hook' : ($p === '/inquiry' ? 'inquiry' : null);
+    }
+    $action = (string) ($query['action'] ?? '');
+    return in_array($action, ['ping', 'confirm_by_deposit', 'list_pending'], true) ? $action : null;
+}
+
+/**
+ * ViraPay 2.2.4 body → the internal deposit shape (before vb_dep_validate_deposit):
+ *  - transport defaults to 'https'; event/source/toman/card_last4/store are display-only and ignored;
+ *  - occurred_at missing or ≤ 0 ⇒ $now (a retry of the same sms_id+rial within 10 min reuses the first value,
+ *    so the dedup key d:<store>:<rial>:<ts> stays stable);
+ *  - sms_account_last4 is the destination fallback when sms_card_last4 is missing/empty;
+ *  - sms_id is sanitised (never a reason to reject a real deposit); empty ⇒ derived id;
+ *  - sender is cut to 40 chars.
+ */
+function vb_dep_virapay_adapt(?PDO $pdo, array $b, int $now): array
+{
+    $b['transport'] = 'https';
+    $rial = $b['rial'] ?? null;
+    $smsId = $b['sms_id'] ?? '';
+    $smsId = is_int($smsId) || is_float($smsId) ? (string) $smsId : (is_string($smsId) ? $smsId : '');
+    $smsId = substr(preg_replace('/[^A-Za-z0-9_.:-]/', '_', $smsId), 0, 80);
+    $oc = $b['occurred_at'] ?? null;
+    $missing = $oc === null || $oc === '' || ((is_int($oc) || is_float($oc)) && $oc <= 0);
+    if ($missing) {
+        $oc = $now;
+        if ($pdo !== null && is_int($rial) && $smsId !== '') {
+            try {
+                $st = $pdo->prepare('SELECT occurred_at FROM deposit_events WHERE rial = ? AND sms_id = ? AND received_at >= ? ORDER BY id DESC LIMIT 1');
+                $st->execute([$rial, $smsId, $now - 600]);
+                $prev = $st->fetchColumn();
+                if ($prev !== false) {
+                    $oc = (int) $prev;
+                }
+            } catch (Throwable $e) {
+                // first delivery: keep $now
+            }
+        }
+        $b['occurred_at'] = $oc;
+    }
+    if ($smsId === '' && is_int($rial)) {
+        $smsId = 'vp-' . substr(sha1($rial . ':' . (is_int($oc) ? $oc : $now)), 0, 16);
+    }
+    $b['sms_id'] = $smsId;
+    $card = $b['sms_card_last4'] ?? '';
+    $acct = $b['sms_account_last4'] ?? '';
+    if (($card === '' || $card === null) && is_string($acct) && $acct !== '') {
+        $b['sms_card_last4'] = $acct;
+    }
+    $sender = $b['sender'] ?? '';
+    $b['sender'] = is_string($sender) ? mb_substr($sender, 0, 40, 'UTF-8') : '';
+    return $b;
+}
+
+/**
+ * Strictly read-only «would this SMS deposit confirm an order here?» (ViraPay shared-card inquiry).
+ * Pure in-memory match of the deposit against the open invoices and the already open deposits:
+ * no INSERT/UPDATE/DELETE anywhere. Independent of deposit_auto/deposit_shadow and of the match mode:
+ * a receipt is NOT required (shared-card routing only needs "is there an open order for this amount").
+ * @return string 'yes' (exactly one order would take it) | 'ambiguous' | 'no'
+ */
+function vb_dep_inquiry(PDO $pdo, array $dep, int $now): string
+{
+    $s = vb_dep_settings($pdo);
+    $store = (string) $s['deposit_store_id'];
+    $key = vp1_dedup_key($store, $dep['rial'], $dep['occurred_at']);
+    $st = $pdo->prepare('SELECT status FROM deposit_events WHERE dedup_key = ?');
+    $st->execute([$key]);
+    $existing = $st->fetchColumn();
+    if ($existing !== false && $existing !== 'open') {
+        return 'no';                                   // this very deposit was already used / ignored
+    }
+    $cfg = vb_dep_cfg($s, vb_dep_shop_last4($pdo));
+    $deposits = vb_dep_open_deposits($pdo, $store, $now);
+    $target = null;
+    foreach ($deposits as $d) {
+        if ((int) $d['rial'] === (int) $dep['rial'] && (int) $d['ts'] === (int) $dep['occurred_at']) {
+            $target = $d['key'];                       // already stored (open): do not count it twice
+        }
+    }
+    if ($target === null) {
+        $target = 'inquiry';
+        $deposits[] = [
+            'key' => $target, 'rial' => (int) $dep['rial'], 'ts' => (int) $dep['occurred_at'],
+            'dest_last4' => (string) $dep['dest_last4'], 'payer_last4' => (string) $dep['payer_last4'],
+            'tracking' => vp_ref((string) $dep['tracking']), 'consumed' => false,
+        ];
+    }
+    $invoices = [];
+    foreach (vb_dep_pending_rows($pdo, $now) as $r) {
+        $invoices[] = vb_dep_invoice_view($r, $s);
+    }
+    if (!$invoices) {
+        return 'no';
+    }
+    $res = vp_match_all($invoices, $deposits, $cfg, $now);
+    $yes = 0;
+    $amb = 0;
+    foreach ($invoices as $inv) {
+        $r = $res[$inv['id']] ?? ['status' => 'none'];
+        if ($r['status'] === 'matched' && (string) $r['deposit'] === (string) $target) {
+            $yes++;
+        } elseif ($r['status'] === 'ambiguous') {
+            foreach (vp_candidates($inv, $deposits, $cfg, $now) as $c) {
+                if ((string) $c['key'] === (string) $target) {
+                    $amb++;
+                    break;
+                }
+            }
+        }
+    }
+    if ($amb > 0 || $yes > 1) {
+        return 'ambiguous';
+    }
+    return $yes === 1 ? 'yes' : 'no';
+}
+
+/** handle_confirm result word → ViraPay 2.2.4 enum (paid|confirmed|waiting|stored|no_invoice|review|ambiguous|busy|duplicate). */
+function vb_dep_virapay_result(string $r): string
+{
+    if ($r === 'already_paid') {
+        return 'paid';
+    }
+    return in_array($r, ['paid', 'confirmed', 'waiting', 'stored', 'no_invoice', 'review', 'ambiguous', 'busy', 'duplicate'], true) ? $r : 'stored';
+}
+
+/**
+ * Everything after authentication, rate limits and the «disabled» check (so it is testable without HTTP).
+ * @return array{0:int,1:array,2:bool} [http code, JSON body, record the X-ViraPay-Id as processed]
+ */
+function vb_dep_api_handle(PDO $pdo, string $route, array $s, string $eventId, string $raw, int $now): array
+{
+    $modern = in_array($route, ['hook', 'inquiry'], true);
+    // replay: payments and legacy calls only. An inquiry is read-only, so a retry must be answered again with `match`.
+    if ($route !== 'inquiry' && vb_dep_event_seen($pdo, $eventId, $now)) {
+        return [200, $modern ? ['ok' => true, 'result' => 'duplicate'] : ['ok' => true, 'result' => 'duplicate', 'server_time' => $now], false];
+    }
+    $body = json_decode($raw, true);
+    if (!is_array($body) || ($body !== [] && array_keys($body) === range(0, count($body) - 1))) {
+        return [400, ['ok' => false, 'error' => 'json'], false];
+    }
+    if (!$modern) {
+        // legacy ?action= routes: `store` must be this bot's own id
+        $store = $body['store'] ?? null;
+        if (!is_string($store) || !hash_equals((string) $s['deposit_store_id'], $store)) {
+            return [403, ['ok' => false, 'error' => 'store'], false];
+        }
+        if ($route === 'ping') {
+            $ver = is_readable(__DIR__ . '/VERSION') ? trim((string) file_get_contents(__DIR__ . '/VERSION')) : '';
+            return [200, vb_dep_ping($pdo, $ver, $now), true];
+        }
+        if ($route === 'list_pending') {
+            $since = isset($body['since']) && is_int($body['since']) ? $body['since'] : 0;
+            $r = vb_dep_list_pending($pdo, $since, $now);
+            return [200, ['ok' => true, 'now' => $now, 'invoices' => $r['invoices'], 'truncated' => $r['truncated']], true];
+        }
+        [$code, $out] = vb_dep_handle_confirm($pdo, $body, $now);
+        return [$code, $out, $code === 200];
+    }
+    // ViraPay 2.2.4: `store` is the shop's display name (or "" on inquiry): never a reason to refuse.
+    // Internally the bot's own deposit_store_id is always used for the dedup key.
+    $event = $body['event'] ?? null;
+    if ($route === 'inquiry') {
+        if ($event !== 'inquiry') {
+            return [400, ['ok' => false, 'error' => 'event'], false];
+        }
+        $v = vb_dep_validate_deposit(vb_dep_virapay_adapt(null, $body, $now), $now);
+        if (!$v['ok']) {
+            return [400, ['ok' => false, 'error' => $v['error']], false];
+        }
+        return [200, ['ok' => true, 'match' => vb_dep_inquiry($pdo, $v['dep'], $now)], false];
+    }
+    if ($event === 'ping') {
+        return [200, ['ok' => true], true];
+    }
+    if ($event !== 'payment') {
+        return [400, ['ok' => false, 'error' => 'event'], false];
+    }
+    [$code, $out] = vb_dep_handle_confirm($pdo, vb_dep_virapay_adapt($pdo, $body, $now), $now, ['report_busy' => true]);
+    if ($code !== 200) {
+        return [$code, $out, false];
+    }
+    $result = vb_dep_virapay_result((string) ($out['result'] ?? 'stored'));
+    $resp = ['ok' => true, 'result' => $result, 'deposit_id' => $out['deposit_id'] ?? null];
+    if (!empty($out['id_order'])) {
+        $resp['id_order'] = $out['id_order'];
+    }
+    return [200, $resp, $result !== 'busy'];     // busy: not recorded, so ViraPay's retry is processed again
 }
 
 /* ------------------------------------------------------------------ OCR step (cron) */

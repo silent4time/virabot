@@ -1,5 +1,18 @@
 # ویرابات (Virabot) — Changelog
 
+## v5.8.9
+
+پشتیبانی از پروتکل وب‌هوک ViraPay نسخهٔ ۲٫۲٫۴ (دو نشانی `/hook` و `/inquiry`). مسیرهای قدیمی `?action=` بدون تغییر کار می‌کنند و همهٔ محافظت‌های امنیتی همیشه روشن‌اند.
+
+- مسیرها با `PATH_INFO`: `POST /deposit_api.php/hook` برای رویدادهای `ping` و `payment`، و `POST /deposit_api.php/inquiry` برای استعلام؛ رویداد ناشناخته یا نبودن `event` ⇒ ۴۰۰. روی `?action=ping|confirm_by_deposit|list_pending` همچنان `store` باید دقیقاً برابر شناسهٔ فروشگاه ربات باشد.
+- Bearer، امضای HMAC (`ts.id.raw`)، بازهٔ ±۳۰۰ ثانیه، محدودیت نرخ IP و توکن، سقف ۱۶ کیلوبایت، پاسخ ۵۰۳ هنگام خطای پیکربندی یا پایگاه داده و بررسی `deposit_api_enabled` (۴۰۳ بعد از احراز هویت) روی مسیرهای تازه هم اجباری است؛ هیچ توکن یا رازی لاگ نمی‌شود.
+- روی `/hook` و `/inquiry` فیلد `store` اختیاری و فقط نمایشی است (نام فروشگاه یا رشتهٔ خالی) و هرگز ۴۰۳ نمی‌دهد؛ کلید یکتای واریز همیشه با شناسهٔ فروشگاه خود ربات ساخته می‌شود.
+- `ping` روی `/hook` ⇒ ۲۰۰ `{"ok":true}`.
+- `payment` روی `/hook`: ورودی ViraPay به شکل داخلی برگردانده می‌شود (`transport` پیش‌فرض `https`، نبود یا ≤۰ بودن `occurred_at` ⇒ اکنون، `sms_account_last4` جایگزین `sms_card_last4`، پاک‌سازی `sms_id` و کوتاه‌کردن `sender`) و نتیجه به یکی از `paid|confirmed|waiting|stored|no_invoice|review|ambiguous|busy|duplicate` نگاشت می‌شود (`already_paid` ⇒ `paid`). شناسهٔ `X-ViraPay-Id` پیش از پردازش بررسی و فقط پس از ماندگار شدن واریز ثبت می‌شود؛ تکراری ⇒ ۲۰۰ `duplicate`. اگر قفل تأیید مشغول باشد ⇒ ۲۰۰ `busy` بدون ثبت شناسه تا ViraPay دوباره بفرستد.
+- `inquiry` روی `/inquiry`: کاملاً فقط‌خواندنی؛ هیچ نوشتنی در `deposit_events`، `deposit_shadow`، `deposit_api_events` یا فاکتورها نمی‌کند و `X-ViraPay-Id` را نه بررسی می‌کند نه ثبت. تطبیق فقط در حافظه و روی فاکتورهای باز انجام می‌شود (مستقل از حالت سایه و حالت تطبیق) و پاسخ ۲۰۰ `{"ok":true,"match":"yes"|"no"|"ambiguous"}` است.
+- پنل `deposit.php`: نشانی داخل QR و نشانی نمایش‌داده‌شده اکنون `https://<دامنه>/deposit_api.php/hook` است و نشانی `/inquiry` هم نشان داده می‌شود.
+- آزمون‌ها: بخش تازه در `tests/deposit_test.php` و آزمون HTTP واقعی `tests/deposit_api_http_test.php` (با `php -S`)؛ `tools/deposit_mysql_smoke.php` مسیرهای تازه را روی MariaDB آزمایشی هم اجرا می‌کند.
+
 ## v5.8.8
 
 اصلاح فوری نسخهٔ ۵٫۸٫۷ (کشف‌شده در اولین استقرار روی MariaDB):
