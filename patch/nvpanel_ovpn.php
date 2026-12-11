@@ -1,8 +1,8 @@
 <?php
 /**
- * 5.8.6: personal OpenVPN files for NV Panel accounts.
+ * 5.8.6: personal OpenVPN files for ViraNet accounts.
  *
- * After a successful NV Panel create or renew, the bot builds the .ovpn files of the account's
+ * After a successful ViraNet create or renew, the bot builds the .ovpn files of the account's
  * server group with the account's own username/password inline (<auth-user-pass> block) and
  * sends them to the buyer as documents. Same method ViraNet uses (tested by the owner with
  * OpenVPN Connect on a phone).
@@ -310,7 +310,7 @@ function nvpanel_ovpn_account(PDO $pdo, string $invoiceId, string $username): ar
 }
 
 /**
- * Build and send the group's personal files once per NV Panel operation.
+ * Build and send the group's personal files once per ViraNet operation.
  * $action is 'create' or 'renew'. Returns a short status code (no secrets), for logs/tests:
  * off | dup | no_customer | unknown_product | wireguard | no_templates | bad_credentials | sent | partial
  */
@@ -418,7 +418,7 @@ function nvpanel_ovpn_flush(): void
     }
 }
 
-/* ------------------------------------------------------------ admin toggle (NV Panel menu) --- */
+/* ------------------------------------------------------------ admin toggle (ViraNet menu) --- */
 
 const NV_OVPN_BTN = '📄 فایل OpenVPN مشتری';
 
@@ -428,7 +428,7 @@ function nvpanel_ovpn_admin_screen(PDO $pdo): array
     $on = nvpanel_ovpn_enabled($pdo);
     $ready = nvpanel_ovpn_ready();
     $lines = [
-        '📄 ارسال فایل OpenVPN شخصی به مشتری NV Panel',
+        '📄 ارسال فایل OpenVPN شخصی به مشتری ViraNet',
         '',
         'وضعیت: ' . ($on ? '✅ روشن' : '⛔️ خاموش'),
         'قالب گروه mr (محصول ۱۹، فایل new-1 و new-2): ' . ($ready['mr'] ? '✅ آماده' : '❌ وارد نشده'),

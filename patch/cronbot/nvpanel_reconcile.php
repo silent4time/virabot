@@ -68,8 +68,8 @@ foreach ($panels as $p) {
     $saved[$id] = $alert['state'];
     if ($alert['kind'] && function_exists('sendmessage')) {
         $text = $alert['kind'] === 'low_balance'
-            ? 'موجودی کیف پول نماینده nvpanel کم است. این هشدار جدا از هشدار خود درگاه است.'
-            : 'موجودی کیف پول نماینده nvpanel به بالای آستانه برگشته است.';
+            ? 'موجودی کیف پول نماینده ViraNet کم است. این هشدار جدا از هشدار خود درگاه است.'
+            : 'موجودی کیف پول نماینده ViraNet به بالای آستانه برگشته است.';
         $admins = $pdo->query("SELECT id_admin FROM admin WHERE rule = 'administrator'")->fetchAll(PDO::FETCH_COLUMN);
         foreach ($admins as $adminId) {
             sendmessage($adminId, $text, null, 'HTML');

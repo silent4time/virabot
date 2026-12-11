@@ -1,6 +1,6 @@
 <?php
 /**
- * NV Panel gateway consumer, contract v1.3.1; read-only catalog GET /products from v1.3.5 (silent4time/nvpanel-gateway).
+ * ViraNet gateway consumer, contract v1.3.1; read-only catalog GET /products from v1.3.5 (silent4time/nvpanel-gateway).
  * The bearer token is the gateway consumer token, not a GitHub token.
  * Live base URL is not baked in. Empty panel URL or token stays disabled.
  */
@@ -414,10 +414,10 @@ function nvpanel_bind_order(string $invoice, string $order): void
 function nvpanel_purchase(array $panel, string $codeProduct, string $usernameHint, array $cfg): array
 {
     if (in_array($codeProduct, ['customvolume', 'custom_volume', 'usertest'], true)) {
-        return ['status' => 'Unsuccessful', 'msg' => 'حجم دلخواه و اکانت تست برای nvpanel پشتیبانی نمی‌شود.'];
+        return ['status' => 'Unsuccessful', 'msg' => 'حجم دلخواه و اکانت تست برای ViraNet پشتیبانی نمی‌شود.'];
     }
     if (!nvpanel_sales_open($panel)) {
-        return ['status' => 'Unsuccessful', 'msg' => 'پنل nvpanel خاموش است یا توکن از ترمینال ثبت نشده است.'];
+        return ['status' => 'Unsuccessful', 'msg' => 'پنل ViraNet خاموش است یا توکن از ترمینال ثبت نشده است.'];
     }
     global $pdo, $domainhosts;
     if (!isset($pdo) || !$pdo instanceof PDO) {
@@ -464,7 +464,7 @@ function nvpanel_purchase(array $panel, string $codeProduct, string $usernameHin
 function nvpanel_renew(array $panel, string $username, string $invoiceId, string $orderKey, bool $cron = false): array
 {
     if (!nvpanel_sales_open($panel)) {
-        return ['status' => false, 'msg' => 'پنل nvpanel خاموش است. تمدید انجام نشد.'];
+        return ['status' => false, 'msg' => 'پنل ViraNet خاموش است. تمدید انجام نشد.'];
     }
     global $pdo, $domainhosts;
     if (!isset($pdo) || !$pdo instanceof PDO || $orderKey === '') {
@@ -522,7 +522,7 @@ function nvpanel_data_user(array $panel, string $username): array
 {
     global $pdo;
     if (!nvpanel_sales_open($panel)) {
-        return ['status' => 'Unsuccessful', 'msg' => 'پنل nvpanel خاموش است.'];
+        return ['status' => 'Unsuccessful', 'msg' => 'پنل ViraNet خاموش است.'];
     }
     if (!isset($pdo) || !$pdo instanceof PDO) {
         return ['status' => 'Unsuccessful', 'msg' => 'db'];
@@ -625,7 +625,7 @@ function nvpanel_is_panel_action_text(string $text): bool
     return in_array($t, array_filter($labels, 'strlen'), true);
 }
 
-/** The NV Panel row the admin is working on: the selected panel, else the only nvpanel row. */
+/** The ViraNet row the admin is working on: the selected panel, else the only nvpanel row. */
 function nvpanel_admin_panel(PDO $pdo, string $selected): array
 {
     try {
@@ -682,9 +682,9 @@ function nvpanel_product_map_prompt(?PDO $pdo, array $panel): string
 
 /* ---------------------------------------------------------------- 5.8.3 catalog --- */
 
-const NV_CATALOG_BTN = '📋 محصولات درگاه nvpanel';
+const NV_CATALOG_BTN = '📋 محصولات درگاه ViraNet';
 
-/** Full marzban_panel row (url + token) for the admin's NV Panel, or []. */
+/** Full marzban_panel row (url + token) for the admin's ViraNet, or []. */
 function nvpanel_admin_full_panel(PDO $pdo, string $selected): array
 {
     $p = nvpanel_admin_panel($pdo, $selected);
@@ -712,14 +712,14 @@ function nvpanel_catalog(array $panel, int $timeout = 20): array
         return ['ok' => false, 'code' => $code, 'products' => [], 'stale' => false, 'msg' => $msg];
     };
     if (!nvpanel_configured($panel)) {
-        return $fail('not_configured', 'نشانی یا توکن پنل nvpanel تنظیم نشده است.');
+        return $fail('not_configured', 'نشانی یا توکن پنل ViraNet تنظیم نشده است.');
     }
     $res = nvpanel_request($panel, 'GET', '/products?category=4', null, $timeout);
     $http = (int) $res['status'];
     $body = is_array($res['json']) ? $res['json'] : [];
     $code = (string) ($body['code'] ?? '');
     if ($http === 0) {
-        return $fail('timeout', 'درگاه nvpanel پاسخ نداد (قطع ارتباط یا پایان مهلت). کمی بعد دوباره امتحان کنید.');
+        return $fail('timeout', 'درگاه ViraNet پاسخ نداد (قطع ارتباط یا پایان مهلت). کمی بعد دوباره امتحان کنید.');
     }
     if ($http === 401) {
         return $fail('unauthorized', 'درگاه توکن این پنل را نپذیرفت.');
@@ -734,8 +734,8 @@ function nvpanel_catalog(array $panel, int $timeout = 20): array
         'catalog_session_required' => 'نشست پنل در درگاه خارج شده است؛ مدیر درگاه باید دوباره وارد پنل شود.',
         'catalog_unparseable' => 'صفحهٔ محصولات پنل خوانده نشد (قالب صفحه عوض شده است).',
         'category_not_verified' => 'این دسته در درگاه تأیید نشده است.',
-        'panel_unreachable' => 'درگاه به پنل nvpanel دسترسی ندارد.',
-        'panel_unavailable' => 'پنل nvpanel در دسترس نیست.',
+        'panel_unreachable' => 'درگاه به پنل ViraNet دسترسی ندارد.',
+        'panel_unavailable' => 'پنل ViraNet در دسترس نیست.',
         'catalog_upstream_error' => 'خواندن صفحهٔ محصولات از پنل ناموفق بود.',
     ];
     if (empty($body['ok']) || ($body['available'] ?? true) === false || !in_array($code, ['ok', 'catalog_empty', ''], true)) {
@@ -808,10 +808,10 @@ function nvpanel_catalog_screen(PDO $pdo, array $panel, ?array $cat = null): arr
 {
     $cat = $cat ?? nvpanel_catalog($panel);
     if (!$cat['ok']) {
-        return ['text' => "📋 محصولات درگاه nvpanel\n\n⛔️ " . nvpanel_h($cat['msg']) . "\nنگاشت دستی با «شناسه محصول nvpanel» همچنان کار می‌کند.", 'kb' => json_encode(['inline_keyboard' => [[['text' => '🔄 تلاش دوباره', 'callback_data' => 'nvcat_r']]]], JSON_UNESCAPED_UNICODE)];
+        return ['text' => "📋 محصولات درگاه ViraNet\n\n⛔️ " . nvpanel_h($cat['msg']) . "\nنگاشت دستی با «شناسه محصول ViraNet» همچنان کار می‌کند.", 'kb' => json_encode(['inline_keyboard' => [[['text' => '🔄 تلاش دوباره', 'callback_data' => 'nvcat_r']]]], JSON_UNESCAPED_UNICODE)];
     }
     $mine = nvpanel_bot_products($pdo, (string) $panel['name_panel']);
-    $lines = ['📋 محصولات درگاه nvpanel (دستهٔ ۴)', ''];
+    $lines = ['📋 محصولات درگاه ViraNet (دستهٔ ۴)', ''];
     if ($cat['stale']) {
         $lines[] = '⚠️ تازه‌سازی در درگاه ناموفق بود؛ این فهرست آخرین نسخهٔ ذخیره‌شده است.';
         $lines[] = '';
@@ -880,7 +880,7 @@ function nvpanel_catalog_callback(PDO $pdo, string $data, string $selected, $fro
     nvpanel_answer_cb();
     $panel = nvpanel_admin_full_panel($pdo, $selected);
     if ($panel === []) {
-        sendmessage($from_id, 'پنل nvpanel پیدا نشد. اول پنل را از «مدیریت پنل» انتخاب کنید.', $menu, 'HTML');
+        sendmessage($from_id, 'پنل ViraNet پیدا نشد. اول پنل را از «مدیریت پنل» انتخاب کنید.', $menu, 'HTML');
         return true;
     }
     if ($m[1] === 'r') {
@@ -932,7 +932,7 @@ function nvpanel_catalog_callback(PDO $pdo, string $data, string $selected, $fro
         }
     }
     if ($row === null || !nvpanel_may_map_product($row, $panel)) {
-        sendmessage($from_id, 'فقط محصولی که مال همین پنل nvpanel است وصل می‌شود.', $menu, 'HTML');
+        sendmessage($from_id, 'فقط محصولی که مال همین پنل ViraNet است وصل می‌شود.', $menu, 'HTML');
         return true;
     }
     $upd = $pdo->prepare('UPDATE product SET nv_product_id = ? WHERE id = ? AND Location = ?');
@@ -1011,14 +1011,14 @@ function nvpanel_admin_handle(): bool
         }
         $panel = $hasPdo ? nvpanel_admin_full_panel($pdo, $selected) : [];
         if ($panel === []) {
-            sendmessage($from_id, 'پنل nvpanel پیدا نشد. اول پنل را از «مدیریت پنل» انتخاب کنید.', $menu, 'HTML');
+            sendmessage($from_id, 'پنل ViraNet پیدا نشد. اول پنل را از «مدیریت پنل» انتخاب کنید.', $menu, 'HTML');
             return true;
         }
         $s = nvpanel_catalog_screen($pdo, $panel);
         sendmessage($from_id, $s['text'], $s['kb'], 'HTML');
         return true;
     }
-    if (($text ?? '') === 'شناسه محصول nvpanel') {
+    if (($text ?? '') === 'شناسه محصول ViraNet') {
         $panel = $hasPdo ? nvpanel_admin_panel($pdo, $selected) : [];
         sendmessage($from_id, nvpanel_product_map_prompt($hasPdo ? $pdo : null, $panel), $menu, 'HTML');
         if (function_exists('step')) {
@@ -1036,7 +1036,7 @@ function nvpanel_admin_handle(): bool
         }
         $user['step'] = 'home';
         if (nvpanel_is_panel_action_text($input)) {
-            // Let admin.php handle the other NV Panel menu button in this same request.
+            // Let admin.php handle the other ViraNet menu button in this same request.
             return false;
         }
         $panel = $hasPdo ? nvpanel_admin_panel($pdo, $selected) : [];
@@ -1053,14 +1053,14 @@ function nvpanel_admin_handle(): bool
     $st->execute([$m[1]]);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     if (count($rows) !== 1) {
-        sendmessage($from_id, 'این کد باید دقیقاً یک محصول متعلق به همین پنل nvpanel باشد.', $menu, 'HTML');
+        sendmessage($from_id, 'این کد باید دقیقاً یک محصول متعلق به همین پنل ViraNet باشد.', $menu, 'HTML');
         return true;
     }
     $panel = $pdo->prepare('SELECT name_panel, type, status FROM marzban_panel WHERE name_panel = ? LIMIT 1');
     $panel->execute([$rows[0]['Location']]);
     $panelRow = $panel->fetch(PDO::FETCH_ASSOC) ?: [];
     if (!nvpanel_may_map_product($rows[0], $panelRow)) {
-        sendmessage($from_id, 'فقط محصولی که از قبل مال همین پنل nvpanel است تغییر می‌کند. محصول پنل‌های دیگر دست نمی‌خورد.', $menu, 'HTML');
+        sendmessage($from_id, 'فقط محصولی که از قبل مال همین پنل ViraNet است تغییر می‌کند. محصول پنل‌های دیگر دست نمی‌خورد.', $menu, 'HTML');
         return true;
     }
     $upd = $pdo->prepare('UPDATE product SET nv_product_id = ? WHERE code_product = ? AND Location = ?');
@@ -1078,7 +1078,7 @@ function nvpanel_admin_handle(): bool
 function nvpanel_message(string $username, string $password, string $statusText, ?string $expire): string
 {
     $lines = [
-        'سرویس nvpanel ساخته شد.',
+        'سرویس ViraNet ساخته شد.',
         'نام کاربری: <code>' . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . '</code>',
     ];
     if ($password !== '') {

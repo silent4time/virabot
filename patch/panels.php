@@ -2221,7 +2221,7 @@ class ManagePanel
         }
         if (($panel['type'] ?? '') === 'nvpanel') {
             if (($code_product ?? '') === 'custom_volume' || ($code_product ?? '') === 'customvolume') {
-                return ['status' => false, 'msg' => 'تمدید با حجم دلخواه برای nvpanel پشتیبانی نمی‌شود.'];
+                return ['status' => false, 'msg' => 'تمدید با حجم دلخواه برای ViraNet پشتیبانی نمی‌شود.'];
             }
             $bind = $GLOBALS['nvpanel_order'] ?? null;
             $invoiceId = is_array($bind) ? (string) ($bind['invoice'] ?? '') : '';
@@ -2474,7 +2474,7 @@ class ManagePanel
             );
         }
         if (($panel['type'] ?? '') === 'nvpanel') {
-            return ['status' => false, 'msg' => 'خرید حجم اضافه برای nvpanel پشتیبانی نمی‌شود. تمدید فقط با محصول خود سرویس است.'];
+            return ['status' => false, 'msg' => 'خرید حجم اضافه برای ViraNet پشتیبانی نمی‌شود. تمدید فقط با محصول خود سرویس است.'];
         }
         $notif_value = json_decode($invoice['notifctions'], true);
         $notifctions = json_encode(array(
@@ -2610,7 +2610,7 @@ class ManagePanel
             );
         }
         if (($panel['type'] ?? '') === 'nvpanel') {
-            return ['status' => false, 'msg' => 'خرید زمان اضافه برای nvpanel پشتیبانی نمی‌شود. تمدید فقط با محصول خود سرویس است.'];
+            return ['status' => false, 'msg' => 'خرید زمان اضافه برای ViraNet پشتیبانی نمی‌شود. تمدید فقط با محصول خود سرویس است.'];
         }
         $notif_value = json_decode($invoice['notifctions'], true);
         $notifctions = json_encode(array(

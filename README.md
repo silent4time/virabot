@@ -245,7 +245,7 @@ sudo bash install.sh /root/virabot-update.zip update
 sudo virabot update-worker
 ```
 
-## 🔐 توکن nvpanel
+## 🔐 توکن ViraNet
 
 توکن مصرف‌کننده را در ربات نفرستید. روی خود سرور، با ریشه و ترمینال واقعی:
 
@@ -526,7 +526,7 @@ sudo bash install.sh /root/virabot-update.zip update
 sudo virabot update-worker
 ```
 
-## NV Panel token
+## ViraNet token
 
 Do not send the consumer token in the bot. On the server, as root, in a real terminal:
 

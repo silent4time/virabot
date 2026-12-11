@@ -1949,6 +1949,249 @@ function vb_dep_api_handle(PDO $pdo, string $route, array $s, string $eventId, s
     return [200, $resp, $result !== 'busy'];     // busy: not recorded, so ViraPay's retry is processed again
 }
 
+/* ------------------------------------------------------------------ «ویراپی» admin screens (bot + web panel share these) */
+
+/** Webhook and inquiry URLs of this bot. */
+function vb_dep_hook_urls(string $domain): array
+{
+    $d = trim($domain);
+    return ['hook' => 'https://' . $d . '/deposit_api.php/hook', 'inquiry' => 'https://' . $d . '/deposit_api.php/inquiry'];
+}
+
+/**
+ * THE ONE place that builds the QR payload ViraPay scans to fill the webhook URL + token
+ * (format confirmed by ViraPay 2.2.4): {"v":1,"t":"virapay-hook","kind":"bot","name":"…","api":"https://…/deposit_api.php/hook","token":"…"}
+ * No secret / mac_len / store: the HTTPS webhook needs only the URL and the bearer token. ≤ 600 bytes.
+ */
+function vb_dep_qr_payload(array $s, string $domain, string $name = 'ویرابات', bool $withToken = true): string
+{
+    $name = mb_substr(trim($name), 0, 40, 'UTF-8');
+    $p = [
+        'v' => 1,
+        't' => 'virapay-hook',
+        'kind' => 'bot',
+        'name' => $name,
+        'api' => vb_dep_hook_urls($domain)['hook'],
+    ];
+    if ($withToken) {
+        $p['token'] = (string) ($s['deposit_api_token'] ?? '');
+    }
+    return json_encode($p, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+/** SVG for the web panel (null when the QR library is missing). */
+function vb_dep_qr_svg(string $json): ?string
+{
+    try {
+        $renderer = new \BaconQrCode\Renderer\ImageRenderer(new \BaconQrCode\Renderer\RendererStyle\RendererStyle(320), new \BaconQrCode\Renderer\Image\SvgImageBackEnd());
+        return (new \BaconQrCode\Writer($renderer))->writeString($json);
+    } catch (Throwable $e) {
+        error_log('deposit qr svg: ' . get_class($e));
+        return null;
+    }
+}
+
+/** PNG bytes for the bot (uses the bot's own createqrcode(); null when unavailable). */
+function vb_dep_qr_png(string $json): ?string
+{
+    if (!function_exists('createqrcode')) {
+        return null;
+    }
+    try {
+        $png = createqrcode($json)->getString();
+        return is_string($png) && $png !== '' ? $png : null;
+    } catch (Throwable $e) {
+        error_log('deposit qr png: ' . get_class($e));
+        return null;
+    }
+}
+
+/** True when the legacy «تأیید خودکار بدون بررسی» is on (it must never run together with deposit auto-confirm). */
+function vb_dep_legacy_auto_on(PDO $pdo): bool
+{
+    $st = $pdo->prepare("SELECT ValuePay FROM PaySetting WHERE NamePay = 'autoconfirmcart'");
+    $st->execute();
+    return $st->fetchColumn() === 'onauto';
+}
+
+/** Rotate the API token. Returns nothing: the token is never echoed (it only travels in the QR). */
+function vb_dep_rotate_api_token(PDO $pdo): void
+{
+    vb_dep_set($pdo, 'deposit_api_token', vb_dep_new_token());
+    vb_dep_settings($pdo, true);
+}
+
+/**
+ * One admin action from the bot's «ویراپی» screen. Only the safe switches can change here:
+ * api / shadow / auto / mode / token. No threshold, window or other security setting is reachable.
+ * @return array{ok:bool,note:string,confirm:string}  confirm = 'auto' | 'rot' when the caller must ask «مطمئنید؟» first
+ */
+function vb_dep_admin_apply(PDO $pdo, string $act): array
+{
+    $s = vb_dep_settings($pdo, true);
+    $flip = function (string $key) use ($pdo, $s) {
+        vb_dep_set($pdo, $key, vb_dep_on($s, $key) ? 'off' : 'on');
+    };
+    switch ($act) {
+        case 'api':
+        case 'shadow':
+            $flip($act === 'api' ? 'deposit_api_enabled' : 'deposit_shadow');
+            return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
+        case 'auto':
+            if (vb_dep_on($s, 'deposit_auto')) {
+                vb_dep_set($pdo, 'deposit_auto', 'off');
+                return ['ok' => true, 'note' => 'تأیید خودکار خاموش شد', 'confirm' => ''];
+            }
+            if (vb_dep_legacy_auto_on($pdo)) {
+                return ['ok' => false, 'note' => 'اول «تأیید خودکار بدون بررسی» قدیمی را خاموش کنید؛ این دو با هم روشن نمی‌شوند.', 'confirm' => ''];
+            }
+            return ['ok' => true, 'note' => '', 'confirm' => 'auto'];
+        case 'auto_ok':
+            if (vb_dep_legacy_auto_on($pdo)) {
+                return ['ok' => false, 'note' => 'اول «تأیید خودکار بدون بررسی» قدیمی را خاموش کنید؛ این دو با هم روشن نمی‌شوند.', 'confirm' => ''];
+            }
+            vb_dep_set($pdo, 'deposit_auto', 'on');
+            return ['ok' => true, 'note' => 'تأیید خودکار روشن شد', 'confirm' => ''];
+        case 'mode':
+            vb_dep_set($pdo, 'deposit_match_mode', ($s['deposit_match_mode'] ?? '') === 'single' ? 'receipt' : 'single');
+            return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
+        case 'rot':
+            return ['ok' => true, 'note' => '', 'confirm' => 'rot'];
+        case 'rot_ok':
+            vb_dep_rotate_api_token($pdo);
+            return ['ok' => true, 'note' => 'توکن عوض شد. QR تازه را بگیرید و در ویراپی اسکن کنید.', 'confirm' => ''];
+    }
+    return ['ok' => false, 'note' => '', 'confirm' => ''];
+}
+
+/** Text + inline keyboard of the bot's «ویراپی» screen. */
+function vb_dep_admin_screen(PDO $pdo, string $domain): array
+{
+    $s = vb_dep_settings($pdo, true);
+    $u = vb_dep_hook_urls($domain);
+    $onoff = function (string $k) use ($s) {
+        return vb_dep_on($s, $k) ? '✅ روشن' : '⛔️ خاموش';
+    };
+    $single = ($s['deposit_match_mode'] ?? '') === 'single';
+    $modeText = $single ? 'فقط واریز (وقتی تنها یک نامزد باشد)' : 'رسید لازم است (پیشنهادی)';
+    $deps = vb_dep_has_table($pdo, 'deposit_events') ? (int) $pdo->query('SELECT COUNT(*) FROM deposit_events')->fetchColumn() : 0;
+    $text = "🏦 <b>ویراپی — تأیید خودکار با واریز</b>\n\n"
+        . 'دریافت واریز (API): ' . $onoff('deposit_api_enabled') . "\n"
+        . 'حالت سایه (فقط ثبت تصمیم): ' . $onoff('deposit_shadow') . "\n"
+        . 'تأیید خودکار: ' . $onoff('deposit_auto') . "\n"
+        . 'روش تطبیق: ' . $modeText . "\n"
+        . 'واریزهای ثبت‌شده: ' . $deps . "\n\n"
+        . "نشانی وب‌هوک:\n<code>" . htmlspecialchars($u['hook'], ENT_QUOTES, 'UTF-8') . "</code>\n"
+        . "نشانی استعلام:\n<code>" . htmlspecialchars($u['inquiry'], ENT_QUOTES, 'UTF-8') . "</code>\n\n"
+        . 'برای وصل کردن ویراپی، «QR اتصال» را بگیرید و در برنامهٔ ویراپی اسکن کنید؛ نشانی و توکن خودکار پر می‌شوند. '
+        . 'محافظت‌های امنیتی (امضا، بازهٔ زمانی، محدودیت نرخ، سقف حجم و جلوگیری از تکرار) همیشه روشن‌اند و از اینجا تغییر نمی‌کنند.';
+    $kb = json_encode(['inline_keyboard' => [
+        [['text' => '🔌 دریافت واریز: ' . $onoff('deposit_api_enabled'), 'callback_data' => 'vpay_api']],
+        [['text' => '🕶 حالت سایه: ' . $onoff('deposit_shadow'), 'callback_data' => 'vpay_shadow']],
+        [['text' => '🤖 تأیید خودکار: ' . $onoff('deposit_auto'), 'callback_data' => 'vpay_auto']],
+        [['text' => '🔀 روش: ' . ($single ? 'فقط واریز' : 'رسید لازم'), 'callback_data' => 'vpay_mode']],
+        [['text' => '📷 QR اتصال به ویراپی', 'callback_data' => 'vpay_qr'], ['text' => '🔄 بازتولید توکن', 'callback_data' => 'vpay_rot']],
+        [['text' => '🖥 صفحهٔ ویراپی در پیشخوان وب', 'url' => 'https://' . trim($domain) . '/panel/deposit.php']],
+        [['text' => '🏠 بازگشت', 'callback_data' => 'admin']],
+    ]], JSON_UNESCAPED_UNICODE);
+    return ['text' => $text, 'kb' => $kb];
+}
+
+function vb_dep_confirm_kb(string $yes, string $yesText): string
+{
+    return json_encode(['inline_keyboard' => [
+        [['text' => $yesText, 'callback_data' => $yes]],
+        [['text' => '↩️ انصراف', 'callback_data' => 'vpay_menu']],
+    ]], JSON_UNESCAPED_UNICODE);
+}
+
+/**
+ * Bot entry point (hooked at the top of admin.php, like nvpanel_admin_handle): the «ویراپی» button inside
+ * «💎 مالی» and its callbacks. Administrators only. Returns true when the update was handled.
+ */
+function vb_dep_admin_handle(): bool
+{
+    global $datain, $from_id, $message_id, $pdo, $domainhosts, $adminrulecheck, $callback_query_id;
+    $d = (string) ($datain ?? '');
+    if (strncmp($d, 'vpay_', 5) !== 0) {
+        return false;
+    }
+    if (($adminrulecheck['rule'] ?? '') !== 'administrator' || !isset($pdo) || !($pdo instanceof PDO) || !function_exists('sendmessage')) {
+        return false;
+    }
+    $domain = (string) ($domainhosts ?? '');
+    $answer = function (string $t = '') use ($callback_query_id) {
+        if (!empty($callback_query_id) && function_exists('telegram')) {
+            $x = ['callback_query_id' => $callback_query_id];
+            if ($t !== '') {
+                $x['text'] = $t;
+            }
+            telegram('answerCallbackQuery', $x);
+        }
+    };
+    $show = function (string $note = '') use ($pdo, $domain, $from_id, $message_id, $answer) {
+        $scr = vb_dep_admin_screen($pdo, $domain);
+        $answer($note);
+        if (!empty($message_id) && function_exists('Editmessagetext')) {
+            Editmessagetext($from_id, $message_id, $scr['text'], $scr['kb'], 'HTML');
+        } else {
+            sendmessage($from_id, $scr['text'], $scr['kb'], 'HTML');
+        }
+    };
+    if (!vb_dep_has_table($pdo, 'deposit_events')) {
+        vb_dep_migrate($pdo);
+    }
+    switch ($d) {
+        case 'vpay_menu':
+            $show();
+            return true;
+        case 'vpay_api':
+        case 'vpay_shadow':
+        case 'vpay_auto':
+        case 'vpay_mode':
+        case 'vpay_auto_ok':
+        case 'vpay_rot_ok':
+        case 'vpay_rot':
+            $r = vb_dep_admin_apply($pdo, substr($d, 5));
+            if ($r['confirm'] === 'auto') {
+                $answer();
+                Editmessagetext($from_id, $message_id, "⚠️ تأیید خودکار فاکتور را بدون دخالت ادمین «پرداخت‌شده» می‌کند. فقط بعد از دورهٔ سایه و بررسی تصمیم‌ها روشن کنید.\n\nروشن شود؟", vb_dep_confirm_kb('vpay_auto_ok', '✅ بله، روشن کن'), 'HTML');
+            } elseif ($r['confirm'] === 'rot') {
+                $answer();
+                Editmessagetext($from_id, $message_id, "🔄 با عوض‌شدن توکن، ویراپی تا اسکن دوبارهٔ QR تازه واریزی نمی‌فرستد.\n\nتوکن عوض شود؟", vb_dep_confirm_kb('vpay_rot_ok', '✅ بله، عوض کن'), 'HTML');
+            } else {
+                $show($r['note']);
+            }
+            return true;
+        case 'vpay_qr':
+            $s = vb_dep_settings($pdo, true);
+            $png = vb_dep_qr_png(vb_dep_qr_payload($s, $domain));
+            if ($png === null) {
+                $answer('ساخت QR ممکن نشد');
+                return true;
+            }
+            $tmp = tempnam(sys_get_temp_dir(), 'vpqr_');
+            file_put_contents($tmp, $png);
+            $answer();
+            telegram('sendphoto', [
+                'chat_id' => $from_id,
+                'photo' => new CURLFile($tmp, 'image/png', 'virapay.png'),
+                'caption' => "📷 QR اتصال به ویراپی\n\n⚠️ این QR توکن محرمانه دارد: فقط خودتان اسکن کنید، برای کسی نفرستید و بعد از اسکن همین پیام را پاک کنید.",
+                'protect_content' => true,
+                'reply_markup' => json_encode(['inline_keyboard' => [[['text' => '🗑 پاک‌کردن پیام', 'callback_data' => 'vpay_del']]]], JSON_UNESCAPED_UNICODE),
+            ]);
+            @unlink($tmp);
+            return true;
+        case 'vpay_del':
+            $answer();
+            if (!empty($message_id) && function_exists('deletemessage')) {
+                deletemessage($from_id, $message_id);
+            }
+            return true;
+    }
+    return false;
+}
+
 /* ------------------------------------------------------------------ OCR step (cron) */
 
 /**

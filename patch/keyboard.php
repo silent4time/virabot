@@ -1143,7 +1143,7 @@ $optionManualsale = json_encode([
 
 $option_nvpanel = json_encode([
     'keyboard' => [
-        [['text' => '📋 محصولات درگاه nvpanel'], ['text' => 'شناسه محصول nvpanel']],
+        [['text' => '📋 محصولات درگاه ViraNet'], ['text' => 'شناسه محصول ViraNet']],
         [['text' => '📄 فایل OpenVPN مشتری']],
         [['text' => $textbotlang['keyboard']['panelFeatureStatus']]],
         [['text' => $textbotlang['keyboard']['panelName']], ['text' => $textbotlang['keyboard']['deletePanel']]],
@@ -1353,7 +1353,7 @@ $keyboardtypepanel = json_encode([
         ],
         [
             ['text' => 'Connectix', 'callback_data' => 'typepanel#connectix'],
-            ['text' => 'NV Panel', 'callback_data' => 'typepanel#nvpanel']
+            ['text' => 'ViraNet', 'callback_data' => 'typepanel#nvpanel']
         ],
         [
             ['text' => $textbotlang['Admin']['backAdminBtn'], 'callback_data' => 'admin']
