@@ -144,8 +144,9 @@ check(vb_dep_verify_request($mk($body), str_replace('2000000', '2000001', $body)
 check(vb_dep_verify_request($mk($body, ['sig' => 'sha256=' . str_repeat('0', 64)]), $body, $tok, $now)['reason'] === 'signature', 'zero signature ⇒ signature');
 $api = file_get_contents("$root/patch/deposit_api.php");
 check(strpos($api, 'http_response_code(503);') < strpos($api, "require_once __DIR__ . '/config.php'"), 'API sets 503 before config.php can die (never a 2xx on DB failure)');
-check(strpos($api, 'vb_dep_verify_request') < strpos($api, 'json_decode($raw'), 'signature verified before JSON decode');
-check(strpos($api, "if (\$code === 200) {\n        vb_dep_event_record") !== false, 'event id recorded only after the deposit is durable');
+check(strpos($api, 'vb_dep_verify_request') < strpos($api, 'vb_dep_api_handle('), 'signature verified before the handler decodes JSON');
+check(strpos(file_get_contents(__DIR__ . '/../patch/deposit.php'), 'json_decode($raw, true)') !== false && strpos($api, 'json_decode') === false, 'JSON is decoded only inside vb_dep_api_handle (after auth, rate limits and the disabled check)');
+check(strpos($api, "if (\$code === 200 && \$record) {\n        vb_dep_event_record") !== false, 'event id recorded only after the deposit is durable (and never for busy)');
 
 // ---------------------------------------------------------------- DB fixture
 $pdo = new PDO('sqlite::memory:');
@@ -896,7 +897,7 @@ $defs = array_keys(vb_dep_setting_defaults());
 check(!preg_grep('/hmac|signature|skew_auth|rate|max_body|replay|lock|verify|insecure|debug/i', $defs), 'no setting exists that could switch off HMAC, the window, rate limits, the body limit, replay or the lock');
 $apiSrc = file_get_contents("$root/patch/deposit_api.php");
 check(strpos($apiSrc, 'getenv') === false && strpos($apiSrc, '$_ENV') === false && strpos($apiSrc, '$_GET') === false || !preg_match('/\$_GET\[[^\]]*(skip|debug|insecure|nosig)/i', $apiSrc), 'API reads no env/query switch');
-check(substr_count($apiSrc, '> 16384)') === 2 && strpos($apiSrc, "file_get_contents('php://input', false, null, 0, 16385)") !== false && VB_DEP_MAX_BODY === 16384 && strpos($apiSrc, "'ip:'") !== false && strpos($apiSrc, 'VB_DEP_RL_IP') !== false && strpos($apiSrc, 'VB_DEP_RL_TOKEN') !== false && strpos($apiSrc, 'vb_dep_event_seen') !== false, 'API always applies the 16 KiB body limit (header and actual bytes, before bootstrap), IP + token rate limits and replay check');
+check(substr_count($apiSrc, '> 16384)') === 2 && strpos($apiSrc, "file_get_contents('php://input', false, null, 0, 16385)") !== false && VB_DEP_MAX_BODY === 16384 && strpos($apiSrc, "'ip:'") !== false && strpos($apiSrc, 'VB_DEP_RL_IP') !== false && strpos($apiSrc, 'VB_DEP_RL_TOKEN') !== false && strpos(file_get_contents(__DIR__ . '/../patch/deposit.php'), 'vb_dep_event_seen($pdo, $eventId, $now)') !== false, 'API always applies the 16 KiB body limit (header and actual bytes, before bootstrap), IP + token rate limits and replay check');
 check(strpos($apiSrc, "vb_dep_on(\$s, 'deposit_api_enabled')") === false || strpos($apiSrc, 'vb_dep_verify_request') < strpos($apiSrc, "'deposit_api_enabled'"), 'turning the API off never skips auth (auth runs first; disabled ⇒ 403)');
 $evil = ['deposit_tol' => '1', 'deposit_skew_before' => '99999', 'deposit_future' => '99999', 'deposit_margin' => '0', 'deposit_window' => '9999999', 'deposit_competitor_win' => '0', 'ocr_min_conf' => '0'];
 $cfgE = vb_dep_cfg($evil, ['6037']);
@@ -957,6 +958,182 @@ check(strpos($idx, 'bin2hex(random_bytes(5))') !== false && strpos($idx, 'unique
 check(strpos($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php)') !== false && substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 2, 'manage.sh install + update lists carry the new files');
 check(strpos($fn, 'cronbot/deposit_cron.php') !== false, 'activecron registers the 1-minute deposit cron');
 check(preg_match('/^\d+\.\d+\.\d+$/', trim((string) file_get_contents("$root/VERSION"))) === 1 && trim((string) file_get_contents("$root/VERSION")) === trim((string) file_get_contents("$root/patch/VERSION")), 'VERSION and patch/VERSION agree');
+
+// ---------------------------------------------------------------- 19) ViraPay 2.2.4 webhook: /hook (ping, payment) and /inquiry
+$snap = function () use ($pdo) {
+    $out = [];
+    foreach (['Payment_report', 'deposit_events', 'deposit_shadow', 'deposit_api_events', 'PaySetting', 'user', 'payment_admin_notices'] as $t) {
+        $out[$t] = vb_dep_has_table($pdo, $t) ? serialize($pdo->query("SELECT * FROM $t ORDER BY 1, 2")->fetchAll(PDO::FETCH_ASSOC)) : '';
+    }
+    return $out;
+};
+$wipe = function () use ($pdo) {
+    foreach (['Payment_report', 'deposit_events', 'deposit_shadow', 'deposit_api_events'] as $t) {
+        $pdo->exec("DELETE FROM $t");
+    }
+};
+$hook = function (array $b, string $route = 'hook', string $eid = 'aaaa1111bbbb2222cccc3333dddd4444') use ($pdo, $set, $NOW) {
+    return vb_dep_api_handle($pdo, $route, vb_dep_settings($pdo, true), $eid, json_encode($b, JSON_UNESCAPED_UNICODE), $NOW);
+};
+// routing
+check(vb_dep_api_route(['PATH_INFO' => '/hook'], []) === 'hook' && vb_dep_api_route(['PATH_INFO' => '/inquiry'], []) === 'inquiry' && vb_dep_api_route(['PATH_INFO' => '/hook/'], []) === 'hook', 'route: PATH_INFO /hook and /inquiry');
+check(vb_dep_api_route(['REQUEST_URI' => '/deposit_api.php/hook?x=1'], []) === 'hook' && vb_dep_api_route(['REQUEST_URI' => '/deposit_api.php/inquiry'], []) === 'inquiry', 'route: REQUEST_URI fallback when PATH_INFO is not exported');
+check(vb_dep_api_route([], ['action' => 'ping']) === 'ping' && vb_dep_api_route([], ['action' => 'confirm_by_deposit']) === 'confirm_by_deposit' && vb_dep_api_route([], ['action' => 'list_pending']) === 'list_pending', 'route: legacy ?action= still works');
+check(vb_dep_api_route(['PATH_INFO' => '/nope'], ['action' => 'ping']) === null && vb_dep_api_route(['PATH_INFO' => '/hook/x'], []) === null && vb_dep_api_route([], ['action' => 'x']) === null && vb_dep_api_route([], []) === null, 'route: unknown path/action ⇒ 404 (a bad path never falls back to ?action=)');
+check(vb_dep_api_route(['PATH_INFO' => '/inquiry'], ['action' => 'ping']) === 'inquiry', 'route: path suffix wins over ?action=');
+// adapter
+$wipe();
+$a = vb_dep_virapay_adapt($pdo, ['event' => 'payment', 'source' => 'sms', 'store' => 'Shop', 'rial' => 2000000, 'toman' => 200000, 'sms_id' => '4821', 'sender' => 'Bank', 'card_last4' => '6037', 'sms_account_last4' => '1111', 'sms_card_last4' => ''], $NOW);
+check($a['transport'] === 'https' && $a['occurred_at'] === $NOW && $a['sms_card_last4'] === '1111' && $a['sms_id'] === '4821', 'adapter: transport https, occurred_at=now when missing, sms_account_last4 fallback');
+$a = vb_dep_virapay_adapt($pdo, ['rial' => 2000000, 'sms_id' => '1', 'occurred_at' => 0, 'sms_card_last4' => '6037', 'sms_account_last4' => '1111'], $NOW);
+check($a['occurred_at'] === $NOW && $a['sms_card_last4'] === '6037', 'adapter: occurred_at ≤ 0 ⇒ now; sms_card_last4 keeps priority over sms_account_last4');
+$a = vb_dep_virapay_adapt($pdo, ['rial' => 2000000, 'sms_id' => '1', 'occurred_at' => $T0 + 5, 'transport' => 'panel'], $NOW);
+check($a['occurred_at'] === $T0 + 5 && $a['transport'] === 'https', 'adapter: a real occurred_at is kept, transport is always https on the webhook');
+$a = vb_dep_virapay_adapt($pdo, ['rial' => 2000000, 'sms_id' => '', 'sender' => str_repeat('ب', 60)], $NOW);
+check(preg_match('/^vp-[0-9a-f]{16}$/', $a['sms_id']) === 1 && mb_strlen($a['sender'], 'UTF-8') === 40 && vb_dep_validate_deposit($a, $NOW)['ok'], 'adapter: empty sms_id gets a derived id, long sender is cut — still valid');
+$a = vb_dep_virapay_adapt($pdo, ['rial' => 2000000, 'sms_id' => 'a b/ç#1'], $NOW);
+check(preg_match('/^[A-Za-z0-9_.:-]{1,80}$/', $a['sms_id']) === 1, 'adapter: sms_id is sanitised to the allowed alphabet');
+// retry without occurred_at keeps the same ts (stable dedup key)
+[$c1, $o1] = $hook(['event' => 'payment', 'store' => 'Shop', 'rial' => 1234000, 'sms_id' => '777'], 'hook', 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1');
+$a2 = vb_dep_virapay_adapt($pdo, ['rial' => 1234000, 'sms_id' => '777'], $NOW + 90);
+check($c1 === 200 && $a2['occurred_at'] === $NOW, 'adapter: retry (same sms_id+rial, no occurred_at) reuses the first occurred_at');
+[$c2, $o2] = vb_dep_api_handle($pdo, 'hook', vb_dep_settings($pdo, true), 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', json_encode(['event' => 'payment', 'rial' => 1234000, 'sms_id' => '777']), $NOW + 90);
+check($c2 === 200 && $o2['result'] === 'duplicate' && (int) $pdo->query("SELECT COUNT(*) FROM deposit_events WHERE rial = 1234000")->fetchColumn() === 1, 'retry of a payment without occurred_at ⇒ duplicate, no second deposit row');
+$wipe();
+// /hook ping + event validation
+$set('deposit_auto', 'off');
+$set('deposit_shadow', 'off');
+[$c, $o, $rec] = $hook(['event' => 'ping', 'store' => 'تست']);
+check($c === 200 && json_encode($o) === '{"ok":true}' && $rec === true, '/hook ping ⇒ 200 {"ok":true} exactly (store is a display name)');
+[$c, $o] = $hook(['event' => 'ping']);
+check($c === 200 && $o === ['ok' => true], '/hook ping without store ⇒ 200');
+foreach ([['store' => 'x'], ['event' => 'nope'], ['event' => 'inquiry'], ['event' => 5], ['event' => null]] as $i => $bad) {
+    [$c, $o, $rec] = $hook($bad);
+    check($c === 400 && $o['error'] === 'event' && $rec === false, '/hook unknown/missing event ⇒ 400 #' . $i);
+}
+[$c, $o] = vb_dep_api_handle($pdo, 'hook', vb_dep_settings($pdo, true), 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3', '[1,2]', $NOW);
+check($c === 400 && $o['error'] === 'json', '/hook non-object JSON ⇒ 400');
+[$c, $o] = vb_dep_api_handle($pdo, 'inquiry', vb_dep_settings($pdo, true), 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3', 'not json', $NOW);
+check($c === 400, '/inquiry invalid JSON ⇒ 400');
+[$c, $o] = $hook(['event' => 'ping'], 'inquiry');
+check($c === 400 && $o['error'] === 'event', '/inquiry only accepts event=inquiry');
+[$c, $o] = $hook(['event' => 'inquiry', 'rial' => 'x', 'sms_id' => '1'], 'inquiry');
+check($c === 400 && $o['error'] === 'field:rial', '/inquiry invalid field ⇒ 400 field:<name>');
+// store: relaxed on the new routes, strict on legacy
+[$c, $o] = vb_dep_api_handle($pdo, 'ping', vb_dep_settings($pdo, true), 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4', json_encode(['store' => 'Shop']), $NOW);
+check($c === 403 && $o['error'] === 'store', 'legacy ?action=ping with a wrong store ⇒ 403 store');
+[$c, $o] = vb_dep_api_handle($pdo, 'confirm_by_deposit', vb_dep_settings($pdo, true), 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d5', json_encode(['transport' => 'https', 'sms_id' => '1', 'rial' => 2000000, 'occurred_at' => $T0]), $NOW);
+check($c === 403 && $o['error'] === 'store', 'legacy confirm_by_deposit without store ⇒ 403 store');
+[$c, $o] = vb_dep_api_handle($pdo, 'ping', vb_dep_settings($pdo, true), 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d6', json_encode(['store' => $STORE]), $NOW);
+check($c === 200 && isset($o['ok']) && $o['ok'] === true && count($o) > 1, 'legacy ping with the right store keeps its richer reply');
+[$c, $o] = vb_dep_api_handle($pdo, 'list_pending', vb_dep_settings($pdo, true), 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d7', json_encode(['store' => 'other']), $NOW);
+check($c === 403, 'legacy list_pending with a wrong store ⇒ 403');
+// /hook payment — the store sent by ViraPay is its display name, the dedup key uses the bot's own id
+$wipe();
+$set('deposit_match_mode', 'single');
+$set('deposit_shadow', 'on');
+$set('deposit_auto', 'off');
+$addInv('v10000001a', '90', '200000', 'Unpaid', $T0);
+$P = ['event' => 'payment', 'source' => 'sms', 'store' => 'فروشگاه من', 'rial' => 2000000, 'toman' => 200000, 'sms_id' => '9001', 'sender' => 'Bank', 'card_last4' => '6037', 'occurred_at' => $T0 + 100, 'sms_card_last4' => '6037', 'tracking' => 'T1', 'payer_last4' => '1234'];
+[$c, $o, $rec] = $hook($P, 'hook', 'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5');
+$dk = $pdo->query('SELECT dedup_key FROM deposit_events')->fetchColumn();
+check($c === 200 && $o['ok'] === true && $o['result'] === 'stored' && $rec === true && $dk === 'd:' . $STORE . ':2000000:' . ($T0 + 100), '/hook payment (shadow, no auto) ⇒ stored; dedup_key uses the bot store id, not the display name');
+check($st('v10000001a')['payment_Status'] === 'Unpaid' && (int) $pdo->query('SELECT COUNT(*) FROM deposit_shadow')->fetchColumn() === 1, 'shadow mode: decision logged, invoice untouched (single mode records a deposit-only candidate)');
+vb_dep_event_record($pdo, 'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5', $NOW);
+$before = $snap();
+[$c, $o, $rec] = $hook($P, 'hook', 'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5');
+check($c === 200 && json_encode($o) === '{"ok":true,"result":"duplicate"}' && $rec === false && $snap() === $before, 'replayed X-ViraPay-Id ⇒ 200 {"ok":true,"result":"duplicate"} without touching state');
+[$c, $o] = $hook($P, 'hook', 'f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6');
+check($c === 200 && $o['result'] === 'duplicate', 'same SMS with a new event id ⇒ duplicate (dedup key)');
+// auto on: confirmed, id_order returned
+$set('deposit_auto', 'on');
+$P2 = array_merge($P, ['sms_id' => '9002', 'occurred_at' => $T0 + 110, 'rial' => 2000000]);
+$pdo->exec("DELETE FROM deposit_events");
+reset_calls();
+[$c, $o, $rec] = $hook($P2, 'hook', '1717171717171717171717171717171a');
+check($c === 200 && $o['result'] === 'confirmed' && $o['id_order'] === 'v10000001a' && $rec === true && $st('v10000001a')['payment_Status'] === 'paid', '/hook payment with auto ON (single) ⇒ confirmed + id_order');
+// result mapping
+check(vb_dep_virapay_result('already_paid') === 'paid' && vb_dep_virapay_result('busy') === 'busy' && vb_dep_virapay_result('confirmed') === 'confirmed' && vb_dep_virapay_result('weird') === 'stored', 'result mapping: already_paid→paid, busy kept, unknown→stored');
+foreach (['paid', 'confirmed', 'waiting', 'stored', 'no_invoice', 'review', 'ambiguous', 'busy', 'duplicate'] as $w) {
+    check(vb_dep_virapay_result($w) === $w, "result enum passes through: $w");
+}
+$addInv('abcdef0123', '95', '200000', 'paid', $T0);
+[$c, $o] = $hook(array_merge($P, ['sms_id' => '9003', 'occurred_at' => $T0 + 120, 'id_order' => 'abcdef0123']), 'hook', '1818181818181818181818181818181b');
+check($c === 200 && $o['result'] === 'paid', '/hook payment for an already paid invoice ⇒ result paid (not already_paid)');
+[$c, $o] = $hook(array_merge($P, ['sms_id' => '9004', 'occurred_at' => $T0 + 121, 'id_order' => 'ffffffffff']), 'hook', '1919191919191919191919191919191c');
+check($c === 200 && $o['result'] === 'no_invoice', '/hook payment for an unknown invoice ⇒ no_invoice');
+// busy: not recorded, ViraPay retries
+$wipe();
+$addInv('v10000002a', '91', '300000', 'Unpaid', $T0);
+$LOCK_OK = false;
+[$c, $o, $rec] = $hook(array_merge($P, ['sms_id' => '9100', 'rial' => 3000000, 'toman' => 300000, 'occurred_at' => $T0 + 100]), 'hook', '2020202020202020202020202020202d');
+check($c === 200 && json_encode($o) === '{"ok":true,"result":"busy","deposit_id":' . (int) $pdo->query('SELECT id FROM deposit_events')->fetchColumn() . '}' && $rec === false, 'lock busy ⇒ 200 result busy and the event id is NOT recorded (ViraPay retries)');
+check($st('v10000002a')['payment_Status'] === 'Unpaid', 'busy: invoice untouched');
+$LOCK_OK = true;
+[$c, $o, $rec] = $hook(array_merge($P, ['sms_id' => '9100', 'rial' => 3000000, 'toman' => 300000, 'occurred_at' => $T0 + 100]), 'hook', '2020202020202020202020202020202d');
+check($c === 200 && $rec === true && $o['result'] === 'duplicate', 'retry after busy (same id) is processed again: deposit already durable ⇒ duplicate');
+// ---- /inquiry
+$wipe();
+$set('deposit_auto', 'off');
+$set('deposit_shadow', 'off');
+$set('deposit_match_mode', 'receipt');
+$Q = ['event' => 'inquiry', 'source' => 'sms', 'store' => '', 'rial' => 4000000, 'toman' => 400000, 'sms_id' => '555', 'sender' => 'Bank', 'card_last4' => '', 'occurred_at' => $T0 + 100, 'sms_card_last4' => '6037'];
+$before = $snap();
+[$c, $o, $rec] = $hook($Q, 'inquiry', '3030303030303030303030303030303e');
+check($c === 200 && json_encode($o) === '{"ok":true,"match":"no"}' && $rec === false && $snap() === $before, '/inquiry with no open invoice ⇒ match no, zero writes');
+$addInv('q10000001a', '92', '400000', 'Unpaid', $T0);
+$before = $snap();
+foreach (['receipt', 'single'] as $mode) {
+    foreach (['off', 'on'] as $sh) {
+        $set('deposit_match_mode', $mode);
+        $set('deposit_shadow', $sh);
+        $before = $snap();
+        [$c, $o, $rec] = $hook($Q, 'inquiry', '3030303030303030303030303030303e');
+        check($c === 200 && $o === ['ok' => true, 'match' => 'yes'] && $rec === false && $snap() === $before, "/inquiry open invoice by amount ⇒ yes, zero writes (mode $mode, shadow $sh)");
+    }
+}
+$set('deposit_match_mode', 'single');
+check((int) $pdo->query('SELECT COUNT(*) FROM deposit_events')->fetchColumn() + (int) $pdo->query('SELECT COUNT(*) FROM deposit_shadow')->fetchColumn() + (int) $pdo->query('SELECT COUNT(*) FROM deposit_api_events')->fetchColumn() === 0, '/inquiry: deposit_events, deposit_shadow and deposit_api_events stay empty (X-ViraPay-Id never recorded)');
+[$c, $o] = $hook(array_merge($Q, ['rial' => 4100000, 'toman' => 410000]), 'inquiry', '3030303030303030303030303030303e');
+check($o['match'] === 'no', '/inquiry other amount ⇒ no');
+[$c, $o] = $hook(array_merge($Q, ['sms_card_last4' => '', 'sms_account_last4' => '9999']), 'inquiry', '3030303030303030303030303030303e');
+check($o['match'] === 'no', '/inquiry destination not one of the shop cards (via sms_account_last4 fallback) ⇒ no');
+[$c, $o] = $hook(array_merge($Q, ['sms_card_last4' => '', 'sms_account_last4' => '6037']), 'inquiry', '3030303030303030303030303030303e');
+check($o['match'] === 'yes', '/inquiry sms_account_last4 is used when sms_card_last4 is missing');
+$Qn = $Q;
+unset($Qn['occurred_at']);
+[$c, $o] = $hook($Qn, 'inquiry', '3030303030303030303030303030303e');
+check($c === 200 && in_array($o['match'], ['yes', 'no'], true), '/inquiry without occurred_at is accepted (defaults to now)');
+[$c, $o] = $hook(array_merge($Q, ['occurred_at' => $T0 - 5000]), 'inquiry', '3030303030303030303030303030303e');
+check($o['match'] === 'no', '/inquiry SMS older than the invoice ⇒ no');
+$addInv('q10000002a', '93', '400000', 'Unpaid', $T0 + 10);
+$before = $snap();
+[$c, $o, $rec] = $hook($Q, 'inquiry', '3030303030303030303030303030303e');
+check($c === 200 && $o['match'] === 'ambiguous' && $snap() === $before, '/inquiry two open invoices of the same amount ⇒ ambiguous, zero writes');
+$pdo->exec("DELETE FROM Payment_report WHERE id_order = 'q10000002a'");
+// repeated inquiry with the same id still answers (read-only: id is never recorded nor checked)
+vb_dep_event_record($pdo, '4040404040404040404040404040404f', $NOW);
+$before = $snap();
+[$c, $o] = $hook($Q, 'inquiry', '4040404040404040404040404040404f');
+check($c === 200 && $o['match'] === 'yes' && $snap() === $before, '/inquiry never consults the replay table: a seen id is still answered');
+// a stored (open) deposit is not counted twice, a consumed one answers no
+$addDep(4000000, $T0 + 100);
+$before = $snap();
+[$c, $o] = $hook($Q, 'inquiry', '3030303030303030303030303030303e');
+check($o['match'] === 'yes' && $snap() === $before, '/inquiry for a deposit already stored (open) ⇒ still yes, not double-counted');
+$pdo->exec("UPDATE deposit_events SET status = 'consumed' WHERE rial = 4000000");
+[$c, $o] = $hook($Q, 'inquiry', '3030303030303030303030303030303e');
+check($o['match'] === 'no', '/inquiry for a deposit that was already used ⇒ no');
+// the disabled flag / auth are enforced by deposit_api.php before the handler: static guard
+$apiSrc2 = file_get_contents("$root/patch/deposit_api.php");
+$iAuth = strpos($apiSrc2, 'vb_dep_verify_request');
+check($iAuth !== false && $iAuth < strpos($apiSrc2, "'deposit_api_enabled'") && strpos($apiSrc2, "'deposit_api_enabled'") < strpos($apiSrc2, 'vb_dep_api_handle(') && strpos($apiSrc2, "'ip:'") < $iAuth && strpos($apiSrc2, "'tok:'") > $iAuth && strpos($apiSrc2, "'tok:'") < strpos($apiSrc2, 'vb_dep_api_handle('), 'new routes run behind IP limit → auth → token limit → disabled check → handler (same as legacy)');
+$inqSrc = substr(file_get_contents("$root/patch/deposit.php"), strpos(file_get_contents("$root/patch/deposit.php"), 'function vb_dep_inquiry'), 2600);
+$inqSrc = substr($inqSrc, 0, strpos($inqSrc, 'function vb_dep_virapay_result'));
+check(!preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|exec\(|vb_dep_store_deposit|vb_dep_event_record|vb_payment_confirm|vb_dep_set\(|vb_dep_match_run)/i', $inqSrc), 'vb_dep_inquiry source contains no write call');
+$pnl2 = file_get_contents("$root/panel/deposit.php");
+check(strpos($pnl2, "'api' => 'https://' . \$domainhosts . '/deposit_api.php/hook'") !== false && strpos($pnl2, '/deposit_api.php/inquiry') !== false, 'panel: QR api URL and displayed webhook/inquiry URLs');
+$set('deposit_match_mode', 'receipt');
 
 $logged = (string) file_get_contents($TEST_LOG);
 @unlink($TEST_LOG);

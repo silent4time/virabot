@@ -86,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'secret' => (string) $s['deposit_sms_secret'],
             'mac_len' => (int) $s['deposit_mac_len'] === 10 ? 10 : 8,
             'name' => mb_substr((string) ($_POST['qr_name'] ?? 'ViraBot'), 0, 40, 'UTF-8'),
-            'api' => 'https://' . $domainhosts . '/deposit_api.php',
+            'api' => 'https://' . $domainhosts . '/deposit_api.php/hook',
         ];
         if (!empty($_POST['include_token'])) {
             $payload['token'] = (string) $s['deposit_api_token'];
@@ -123,7 +123,7 @@ $tok = (string) $s['deposit_api_token'];
   <div class="card-body">
     <?php if ($m = get_flash('success')): ?><div class="alert alert-success"><?= $h($m) ?></div><?php endif; ?>
     <?php if ($m = get_flash('error')): ?><div class="alert alert-danger"><?= $h($m) ?></div><?php endif; ?>
-    <p>نشانی API: <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php</code> · شناسهٔ فروشگاه: <code dir="ltr"><?= $h($s['deposit_store_id']) ?></code> · توکن: <code dir="ltr"><?= $h(substr($tok, 0, 9)) ?>…</code></p>
+    <p>نشانی وب‌هوک (ping و payment): <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php/hook</code> · نشانی استعلام (فقط‌خواندنی): <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php/inquiry</code> · شناسهٔ فروشگاه: <code dir="ltr"><?= $h($s['deposit_store_id']) ?></code> · توکن: <code dir="ltr"><?= $h(substr($tok, 0, 9)) ?>…</code></p>
     <?php if (!vb_dep_cron_healthy($s, time())): ?><div class="alert alert-danger">کران واریز در ۲ دقیقهٔ گذشته اجرا نشده است. این کران باید هر دقیقه اجرا شود (OCR رسید و تطبیق واریز با آن انجام می‌شود). یک بار پنل مدیریت ربات را باز کنید تا کران‌ها ثبت شوند، یا این خط را در crontab بگذارید: <code dir="ltr"><?= $h(vb_dep_cron_line((string) $domainhosts)) ?></code></div><?php endif; ?>
     <p>تا آزمون‌های خط واقعی و حالت سایه (دست‌کم ۷ روز و ۳۰ پرداخت بدون خطا) تمام نشده، «تأیید خودکار» را روشن نکنید.</p>
     <?php if ($isOwner): ?>

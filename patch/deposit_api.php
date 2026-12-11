@@ -1,6 +1,7 @@
 <?php
 /**
- * ViraBot deposit API (SPEC §3) — POST /deposit_api.php?action=ping|confirm_by_deposit|list_pending
+ * ViraBot deposit API (SPEC §3) — POST /deposit_api.php/hook (ViraPay 2.2.4: ping, payment), /deposit_api.php/inquiry
+ * (read-only), and the legacy POST /deposit_api.php?action=ping|confirm_by_deposit|list_pending
  * Auth: Bearer <deposit_api_token> + X-ViraPay-Timestamp/Id/Signature (HMAC over ts.id.raw-body).
  * Off by default (deposit_api_enabled=off ⇒ 403 disabled after authentication).
  * Any 2xx tells ViraPay "persisted" — so every failure path before persistence MUST be non-2xx.
@@ -45,8 +46,11 @@ if ($raw === false) {
 if (strlen($raw) > 16384) {
     vb_dep_api_out(413, ['ok' => false, 'error' => 'too_large']);
 }
-$action = (string) ($_GET['action'] ?? '');
-if (!in_array($action, ['ping', 'confirm_by_deposit', 'list_pending'], true)) {
+// route: PATH_INFO /hook | /inquiry (ViraPay 2.2.4) or the legacy ?action=ping|confirm_by_deposit|list_pending
+// (vb_dep_api_route lives in deposit.php, loaded in the bootstrap below; the route is re-checked there before any work)
+$pathInfo = (string) ($_SERVER['PATH_INFO'] ?? '');
+$qAction = (string) ($_GET['action'] ?? '');
+if ($pathInfo === '' && !in_array($qAction, ['ping', 'confirm_by_deposit', 'list_pending'], true) && strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), 'deposit_api.php/') === false) {
     vb_dep_api_out(404, ['ok' => false, 'error' => 'action']);
 }
 
@@ -73,6 +77,10 @@ if (empty($pdo) || !($pdo instanceof PDO) || !vb_dep_has_table($pdo, 'deposit_ev
 }
 $now = time();
 $s = vb_dep_settings($pdo, true);
+$route = vb_dep_api_route($_SERVER, $_GET);   // exact route (404 for anything unknown, before rate limits and auth)
+if ($route === null) {
+    vb_dep_api_out(404, ['ok' => false, 'error' => 'action']);
+}
 
 // ---- rate limit per IP (before auth) ----
 try {
@@ -111,41 +119,15 @@ try {
 if (!vb_dep_on($s, 'deposit_api_enabled')) {
     vb_dep_api_out(403, ['ok' => false, 'error' => 'disabled']);
 }
-// replay: an event id seen in the last 24 h is answered 200 duplicate without touching state.
-// (checked AFTER the signature so an unsigned request can never probe or poison ids)
-if (vb_dep_event_seen($pdo, $auth['id'], $now)) {
-    vb_dep_api_out(200, ['ok' => true, 'result' => 'duplicate', 'server_time' => $now]);
-}
-
-$body = json_decode($raw, true);
-if (!is_array($body) || ($body !== [] && array_keys($body) === range(0, count($body) - 1))) {
-    vb_dep_api_out(400, ['ok' => false, 'error' => 'json']);
-}
-$store = $body['store'] ?? null;
-if (!is_string($store) || !hash_equals((string) $s['deposit_store_id'], $store)) {
-    vb_dep_api_out(403, ['ok' => false, 'error' => 'store']);
-}
-
 try {
-    if ($action === 'ping') {
-        $ver = is_readable(__DIR__ . '/VERSION') ? trim((string) file_get_contents(__DIR__ . '/VERSION')) : '';
-        $out = vb_dep_ping($pdo, $ver, $now);
+    // replay check (an event id seen in the last 24 h ⇒ 200 duplicate; AFTER the signature, never for /inquiry), JSON, route-specific `store` rules and dispatch live in vb_dep_api_handle.
+    // The event id is recorded only AFTER the deposit row is durable, so a retry of a failed or `busy` request
+    // (same id) is processed instead of being acknowledged as duplicate.
+    [$code, $out, $record] = vb_dep_api_handle($pdo, $route, $s, (string) $auth['id'], $raw, $now);
+    if ($code === 200 && $record) {
         vb_dep_event_record($pdo, $auth['id'], $now);
-        vb_dep_api_out(200, $out);
-    }
-    if ($action === 'list_pending') {
-        $since = isset($body['since']) && is_int($body['since']) ? $body['since'] : 0;
-        $r = vb_dep_list_pending($pdo, $since, $now);
-        vb_dep_event_record($pdo, $auth['id'], $now);
-        vb_dep_api_out(200, ['ok' => true, 'now' => $now, 'invoices' => $r['invoices'], 'truncated' => $r['truncated']]);
-    }
-    // confirm_by_deposit: the event id is recorded only AFTER the deposit row is durable,
-    // so a retry of a failed request (same id) is processed instead of being acknowledged as duplicate.
-    [$code, $out] = vb_dep_handle_confirm($pdo, $body, $now);
-    if ($code === 200) {
-        vb_dep_event_record($pdo, $auth['id'], $now);
-    } else {
-        vb_dep_api_log('confirm_by_deposit ' . $code . ' ' . ($out['error'] ?? ''));
+    } elseif ($code !== 200) {
+        vb_dep_api_log($route . ' ' . $code . ' ' . ($out['error'] ?? ''));
     }
     vb_dep_api_out($code, $out);
 } catch (PDOException $e) {
