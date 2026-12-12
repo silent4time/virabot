@@ -1932,7 +1932,7 @@ function vb_dep_api_handle(PDO $pdo, string $route, array $s, string $eventId, s
         return [200, ['ok' => true, 'match' => vb_dep_inquiry($pdo, $v['dep'], $now)], false];
     }
     if ($event === 'ping') {
-        return [200, ['ok' => true], true];
+        return [200, ['ok' => true, 'features' => ['inquiry']], true];
     }
     if ($event !== 'payment') {
         return [400, ['ok' => false, 'error' => 'event'], false];
