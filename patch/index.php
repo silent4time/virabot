@@ -5055,6 +5055,14 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         if (function_exists('vb_dep_tag_invoice')) {
             vb_dep_tag_invoice($pdo, $randomString, time(), (string) $card_number);
         }
+        // v5.9.2 unique amount (off by default): only then is the shown amount changed and the exact-amount note added
+        if (function_exists('vb_dep_payment_amount_view')) {
+            $vbUniq = vb_dep_payment_amount_view($pdo, $randomString, $user['Processing_value'], $valueprice, true);
+            if ($vbUniq['applied']) {
+                $textcart = strtr($textbotlang['textbot']['cart'], array_merge($replacements, ['{price}' => $vbUniq['text']])) . vb_dep_exact_notice(true);
+                $price_copy = $vbUniq['copy'];
+            }
+        }
         deletemessage($from_id, $message_id);
         if ($setting['statuscopycart'] == "1") {
             $sendresidcart = json_encode([
@@ -5951,7 +5959,7 @@ if (function_exists('vb_dep_settings') && $user['step'] == 'deposit_typed' && $t
         return;
     }
     $s_dep = vb_dep_settings($pdo);
-    $parsed = vb_dep_parse_typed((string) $text, $pay['price'], time(), (int) $s_dep['deposit_future']);
+    $parsed = vb_dep_parse_typed((string) $text, function_exists('vb_dep_expected_toman') ? vb_dep_expected_toman($pdo, (string) $pay['id_order'], $pay['price']) : $pay['price'], time(), (int) $s_dep['deposit_future']);
     if (!$parsed['ok']) {
         if (($pay['review_reason'] ?? '') !== 'typed_retry') {
             $pdo->prepare("UPDATE Payment_report SET review_reason = 'typed_retry' WHERE id_order = ?")->execute([$oid]);
@@ -6046,6 +6054,12 @@ if (preg_match('/^continue_unpaid_(.+)$/', (string) $datain, $m)) {
         '{name_card}' => $PaySettingname,
     ];
     $textcart = strtr($textbotlang['textbot']['cart'] ?? "مبلغ: {price}\nکارت: {card_number}\nبه نام: {name_card}", $replacements);
+    if (function_exists('vb_dep_payment_amount_view')) {
+        $vbUniq = vb_dep_payment_amount_view($pdo, (string) $oid, $pay['price'], $valueprice, false);
+        if ($vbUniq['applied']) {
+            $textcart = strtr($textbotlang['textbot']['cart'] ?? "مبلغ: {price}\nکارت: {card_number}\nبه نام: {name_card}", array_merge($replacements, ['{price}' => $vbUniq['text']])) . vb_dep_exact_notice(true);
+        }
+    }
     $sendresidcart = json_encode([
         'inline_keyboard' => [
             [['text' => $textbotlang['keyboard']['paidSendReceipt'] ?? 'پرداخت کردم — ارسال رسید', 'callback_data' => "sendresidcart-" . $oid]],
@@ -6209,6 +6223,9 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
                 'parse_mode' => "HTML",
             ]);
         }
+        if (function_exists('vb_dep_admin_amount_note')) {
+            $textsendrasid .= vb_dep_admin_amount_note($pdo, (string) $PaymentReport['id_order'], $PaymentReport['price']);
+        }
         sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
     }
     if ($user['Processing_value_tow'] == "getconfigafterpay") {
@@ -6352,6 +6369,9 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
             'caption' => $caption,
             'parse_mode' => "HTML",
         ]);
+        if (function_exists('vb_dep_admin_amount_note')) {
+            $textsendrasid .= vb_dep_admin_amount_note($pdo, (string) $PaymentReport['id_order'], $PaymentReport['price']);
+        }
         $noticeSent = sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
         if (function_exists('vb_dep_store_notice')) {
             vb_dep_store_notice($pdo, (string) $PaymentReport['id_order'], $id_admin, $noticeSent);

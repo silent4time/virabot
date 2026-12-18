@@ -45,6 +45,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         vb_dep_set($pdo, 'deposit_shadow', $onoff('deposit_shadow'));
         vb_dep_set($pdo, 'ocr_enabled', $onoff('ocr_enabled'));
         vb_dep_set($pdo, 'deposit_match_mode', ($_POST['deposit_match_mode'] ?? '') === 'single' ? 'single' : 'receipt');
+        // v5.9.2 unique amount (off by default). Values are sanitised server-side; invalid ⇒ safe defaults.
+        vb_dep_set($pdo, 'deposit_unique_amount', !empty($_POST['deposit_unique_amount']) ? 'on' : 'off');
+        vb_dep_set($pdo, 'deposit_unique_direction', ($_POST['deposit_unique_direction'] ?? '') === 'subtract' ? 'subtract' : 'add');
+        $uMin = trim((string) ($_POST['deposit_unique_min'] ?? ''));
+        $uMax = trim((string) ($_POST['deposit_unique_max'] ?? ''));
+        $uOk = preg_match('/^\d{1,6}$/', $uMin) && preg_match('/^\d{1,6}$/', $uMax) && (int) $uMin >= 1 && (int) $uMax <= 50000 && (int) $uMin <= (int) $uMax;
+        if ($uOk) {
+            vb_dep_set($pdo, 'deposit_unique_min', (string) (int) $uMin);
+            vb_dep_set($pdo, 'deposit_unique_max', (string) (int) $uMax);
+        } else {
+            vb_dep_set($pdo, 'deposit_unique_min', '100');
+            vb_dep_set($pdo, 'deposit_unique_max', '900');
+            flash('error', 'کمترین/بیشترین دنبالهٔ مبلغ یکتا نامعتبر بود (باید عدد بین ۱ تا ۵۰۰۰۰ تومان و کمترین ≤ بیشترین باشد)؛ مقدار پیش‌فرض ۱۰۰ و ۹۰۰ ذخیره شد.');
+        }
         // safe ranges only (VB_DEP_SAFE_RANGES): a setting can make matching stricter, never looser
         foreach (array_keys(VB_DEP_SAFE_RANGES) as $k) {
             if (isset($_POST[$k]) && preg_match('/^\d{1,6}$/', (string) $_POST[$k])) {
@@ -115,6 +129,16 @@ $tok = (string) $s['deposit_api_token'];
       <label><input type="checkbox" name="deposit_api_enabled" value="1" <?= $on('deposit_api_enabled') ?>> دریافت واریز از ViraPay (API)</label><br>
       <label><input type="checkbox" name="deposit_shadow" value="1" <?= $on('deposit_shadow') ?>> حالت سایه (فقط ثبت تصمیم، بدون تأیید)</label><br>
       <label><input type="checkbox" name="deposit_auto" value="1" <?= $on('deposit_auto') ?>> تأیید خودکار</label><br>
+      <hr>
+      <?php $uq = vb_dep_unique_cfg($s); ?>
+      <label><input type="checkbox" name="deposit_unique_amount" value="1" <?= $uq['on'] ? 'checked' : '' ?>> مبلغ یکتا (پیش‌فرض خاموش؛ ویراپی هم با «amount_mode» در ping آن را تنظیم می‌کند)</label><br>
+      <label>جهت مبلغ یکتا: <select name="deposit_unique_direction">
+        <option value="add" <?= $uq['direction'] !== 'subtract' ? 'selected' : '' ?>>افزایش مبلغ</option>
+        <option value="subtract" <?= $uq['direction'] === 'subtract' ? 'selected' : '' ?>>کاهش مبلغ (تخفیف جزئی یکتا، بدون افزایش قیمت)</option>
+      </select></label><br>
+      <label>کمترین دنباله (تومان): <input type="number" name="deposit_unique_min" min="1" max="50000" value="<?= (int) $uq['min'] ?>" dir="ltr" style="width:110px"></label>
+      <label>بیشترین دنباله (تومان): <input type="number" name="deposit_unique_max" min="1" max="50000" value="<?= (int) $uq['max'] ?>" dir="ltr" style="width:110px"></label><br>
+      <p><small>با روشن بودن مبلغ یکتا، به مبلغ هر فاکتور کارت‌به‌کارت یک دنبالهٔ کوچک اضافه یا از آن کم می‌شود تا واریزها از هم جدا شوند. مبلغ اصلی فاکتور و مبلغی که به کیف پول یا سرویس می‌رسد تغییر نمی‌کند. جملهٔ «لطفاً مبلغ را دقیق واریز نمایید» فقط وقتی نمایش داده می‌شود که دنباله واقعاً اعمال شده باشد.</small></p>
       <label>روش: <select name="deposit_match_mode">
         <option value="receipt" <?= $s['deposit_match_mode'] !== 'single' ? 'selected' : '' ?>>رسید لازم است (پیشنهادی)</option>
         <option value="single" <?= $s['deposit_match_mode'] === 'single' ? 'selected' : '' ?>>فقط واریز، وقتی تنها یک نامزد باشد</option>
