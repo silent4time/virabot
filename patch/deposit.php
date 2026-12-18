@@ -88,6 +88,11 @@ function vb_dep_setting_defaults(): array
         'ocr_min_conf' => '0.7',
         'deposit_vp1_provider' => '',
         'deposit_vp1_cfg' => '',
+        // v5.9.2 unique amount: OFF by default ⇒ no row is written and every flow behaves exactly like 5.9.1
+        'deposit_unique_amount' => 'off',
+        'deposit_unique_direction' => 'add',
+        'deposit_unique_min' => '100',
+        'deposit_unique_max' => '900',
     ];
 }
 
@@ -271,6 +276,9 @@ function vb_dep_migrate(PDO $pdo): array
               message_id BIGINT NOT NULL, platform VARCHAR(10) NOT NULL, PRIMARY KEY (id_order, chat_id)) ENGINE=InnoDB",
             "CREATE TABLE IF NOT EXISTS deposit_shadow (id_order VARCHAR(64) NOT NULL PRIMARY KEY, deposit_id BIGINT NULL,
               outcome VARCHAR(16) NOT NULL, reason VARCHAR(40) NULL, at INT NOT NULL) ENGINE=InnoDB",
+            "CREATE TABLE IF NOT EXISTS deposit_invoice_amounts (id_order VARCHAR(64) NOT NULL PRIMARY KEY, base_toman BIGINT NOT NULL,
+              payable_toman BIGINT NOT NULL, payable_rial BIGINT NOT NULL, direction VARCHAR(8) NOT NULL, created_at INT NOT NULL,
+              KEY k_pay (payable_rial)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         ];
     } else {
         $ddl = [
@@ -285,6 +293,9 @@ function vb_dep_migrate(PDO $pdo): array
               platform TEXT NOT NULL, PRIMARY KEY (id_order, chat_id))",
             "CREATE TABLE IF NOT EXISTS deposit_shadow (id_order TEXT NOT NULL PRIMARY KEY, deposit_id INTEGER NULL, outcome TEXT NOT NULL,
               reason TEXT NULL, at INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS deposit_invoice_amounts (id_order TEXT NOT NULL PRIMARY KEY, base_toman INTEGER NOT NULL,
+              payable_toman INTEGER NOT NULL, payable_rial INTEGER NOT NULL, direction TEXT NOT NULL, created_at INTEGER NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS k_dep_inv_pay ON deposit_invoice_amounts (payable_rial)",
         ];
     }
     foreach ($ddl as $q) {
@@ -645,7 +656,8 @@ function vb_dep_invoice_view(array $row, array $s): array
     }
     return [
         'id' => (string) $row['id_order'],
-        'amount_rial' => vb_dep_price_rial($row['price'] ?? 0),
+        // unique amount (v5.9.2): the rial the customer was told to pay; = price × 10 when no unique row exists
+        'amount_rial' => isset($row['_vb_expected_rial']) && (int) $row['_vb_expected_rial'] > 0 ? (int) $row['_vb_expected_rial'] : vb_dep_price_rial($row['price'] ?? 0),
         'created_ts' => (int) $row['created_ts'],
         'state' => (string) $row['payment_Status'],
         'shown_last4' => (string) ($row['shown_last4'] ?? ''),
@@ -658,7 +670,7 @@ function vb_dep_pending_rows(PDO $pdo, int $now): array
     $st = $pdo->prepare("SELECT * FROM Payment_report WHERE Payment_Method = 'cart to cart' AND payment_Status IN ('Unpaid','waiting')
         AND created_ts IS NOT NULL AND created_ts >= ? ORDER BY created_ts ASC LIMIT 500");
     $st->execute([$now - VB_DEP_LOOKBACK]);
-    return $st->fetchAll(PDO::FETCH_ASSOC);
+    return vb_dep_attach_expected($pdo, $st->fetchAll(PDO::FETCH_ASSOC));
 }
 
 function vb_dep_open_deposits(PDO $pdo, string $store, int $now): array
@@ -879,6 +891,7 @@ function vb_dep_raise_review(PDO $pdo, string $order_id, string $code, array $ex
     } catch (Throwable $e) {
     }
     $lines[] = vb_dep_t('deposit_review_body', htmlspecialchars((string) $row['id_order']), htmlspecialchars((string) $row['id_user']), $username, number_format((float) $row['price']), htmlspecialchars(explode('|', (string) $row['id_invoice'])[0] ?: 'wallet'));
+    $lines[count($lines) - 1] .= vb_dep_admin_amount_note($pdo, (string) $row['id_order'], $row['price']);
     $j = !empty($row['receipt_json']) ? json_decode((string) $row['receipt_json'], true) : null;
     if (is_array($j) && isset($j['amount_rial'])) {
         $lines[] = vb_dep_t('deposit_review_receipt', number_format((int) $j['amount_rial']), isset($j['paid_at']) ? vb_dep_fmt_time((int) $j['paid_at']) : '-', ($j['dest_last4'] ?? '') ?: '-', htmlspecialchars((string) (($j['tracking'] ?? '') ?: '-')), isset($j['confidence']) ? (string) round((float) $j['confidence'], 2) : '-');
@@ -1205,7 +1218,8 @@ function vb_dep_consume_for_admin(PDO $pdo, array $row, int $now, string $by = '
     $cfg = vb_dep_cfg($s, []);
     try {
         $st = $pdo->prepare("SELECT id FROM deposit_events WHERE store = ? AND status = 'open' AND rial = ? AND occurred_at >= ? AND occurred_at <= ?");
-        $st->execute([(string) $s['deposit_store_id'], vb_dep_price_rial($row['price']), (int) $row['created_ts'] - $cfg['skew_before'], $now + $cfg['future']]);
+        $expRial = vb_dep_expected_toman($pdo, (string) $row['id_order'], $row['price']) * 10;
+        $st->execute([(string) $s['deposit_store_id'], $expRial, (int) $row['created_ts'] - $cfg['skew_before'], $now + $cfg['future']]);
         $ids = $st->fetchAll(PDO::FETCH_COLUMN);
         if (count($ids) !== 1) {
             return null;
@@ -1932,6 +1946,15 @@ function vb_dep_api_handle(PDO $pdo, string $route, array $s, string $eventId, s
         return [200, ['ok' => true, 'match' => vb_dep_inquiry($pdo, $v['dep'], $now)], false];
     }
     if ($event === 'ping') {
+        // ViraPay tells the shop its amount mode: unique ⇒ on, fixed ⇒ off; absent/other ⇒ unchanged
+        $am = $body['amount_mode'] ?? null;
+        if ($am === 'unique' || $am === 'fixed') {
+            try {
+                vb_dep_set($pdo, 'deposit_unique_amount', $am === 'unique' ? 'on' : 'off');
+            } catch (Throwable $e) {
+                error_log('deposit ping amount_mode: ' . get_class($e));
+            }
+        }
         return [200, ['ok' => true, 'features' => ['inquiry']], true];
     }
     if ($event !== 'payment') {
@@ -2055,6 +2078,13 @@ function vb_dep_admin_apply(PDO $pdo, string $act): array
         case 'mode':
             vb_dep_set($pdo, 'deposit_match_mode', ($s['deposit_match_mode'] ?? '') === 'single' ? 'receipt' : 'single');
             return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
+        case 'uniq':
+            // only flips the on/off switch; it never touches amounts of invoices that already exist
+            vb_dep_set($pdo, 'deposit_unique_amount', ($s['deposit_unique_amount'] ?? 'off') === 'on' ? 'off' : 'on');
+            return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
+        case 'udir':
+            vb_dep_set($pdo, 'deposit_unique_direction', ($s['deposit_unique_direction'] ?? 'add') === 'subtract' ? 'add' : 'subtract');
+            return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
         case 'rot':
             return ['ok' => true, 'note' => '', 'confirm' => 'rot'];
         case 'rot_ok':
@@ -2074,13 +2104,16 @@ function vb_dep_admin_screen(PDO $pdo, string $domain): array
     };
     $single = ($s['deposit_match_mode'] ?? '') === 'single';
     $modeText = $single ? 'فقط واریز (وقتی تنها یک نامزد باشد)' : 'رسید لازم است (پیشنهادی)';
+    $uq = vb_dep_unique_cfg($s);
     $deps = vb_dep_has_table($pdo, 'deposit_events') ? (int) $pdo->query('SELECT COUNT(*) FROM deposit_events')->fetchColumn() : 0;
     $text = "🏦 <b>ویراپی — تأیید خودکار با واریز</b>\n\n"
         . 'دریافت واریز (API): ' . $onoff('deposit_api_enabled') . "\n"
         . 'حالت سایه (فقط ثبت تصمیم): ' . $onoff('deposit_shadow') . "\n"
         . 'تأیید خودکار: ' . $onoff('deposit_auto') . "\n"
         . 'روش تطبیق: ' . $modeText . "\n"
-        . 'واریزهای ثبت‌شده: ' . $deps . "\n\n"
+        . 'واریزهای ثبت‌شده: ' . $deps . "\n"
+        . 'مبلغ یکتا: ' . ($uq['on'] ? '✅ روشن (یکتا)' : '⛔️ خاموش (ثابت)') . "\n"
+        . 'جهت مبلغ یکتا: ' . ($uq['direction'] === 'subtract' ? 'کاهش مبلغ (تخفیف یکتا)' : 'افزایش مبلغ') . "\n\n"
         . "نشانی وب‌هوک:\n<code>" . htmlspecialchars($u['hook'], ENT_QUOTES, 'UTF-8') . "</code>\n"
         . "نشانی استعلام:\n<code>" . htmlspecialchars($u['inquiry'], ENT_QUOTES, 'UTF-8') . "</code>\n\n"
         . 'برای وصل کردن ویراپی، «QR اتصال» را بگیرید و در برنامهٔ ویراپی اسکن کنید؛ نشانی و توکن خودکار پر می‌شوند. '
@@ -2090,6 +2123,7 @@ function vb_dep_admin_screen(PDO $pdo, string $domain): array
         [['text' => '🕶 حالت سایه: ' . $onoff('deposit_shadow'), 'callback_data' => 'vpay_shadow']],
         [['text' => '🤖 تأیید خودکار: ' . $onoff('deposit_auto'), 'callback_data' => 'vpay_auto']],
         [['text' => '🔀 روش: ' . ($single ? 'فقط واریز' : 'رسید لازم'), 'callback_data' => 'vpay_mode']],
+        [['text' => '🎯 مبلغ یکتا: ' . ($uq['on'] ? 'روشن' : 'خاموش'), 'callback_data' => 'vpay_uniq'], ['text' => '↕️ جهت: ' . ($uq['direction'] === 'subtract' ? 'کاهش' : 'افزایش'), 'callback_data' => 'vpay_udir']],
         [['text' => '📷 QR اتصال به ویراپی', 'callback_data' => 'vpay_qr'], ['text' => '🔄 بازتولید توکن', 'callback_data' => 'vpay_rot']],
         [['text' => '🖥 صفحهٔ ویراپی در پیشخوان وب', 'url' => 'https://' . trim($domain) . '/panel/deposit.php']],
         [['text' => '🏠 بازگشت', 'callback_data' => 'admin']],
@@ -2150,6 +2184,8 @@ function vb_dep_admin_handle(): bool
         case 'vpay_auto':
         case 'vpay_mode':
         case 'vpay_auto_ok':
+        case 'vpay_uniq':
+        case 'vpay_udir':
         case 'vpay_rot_ok':
         case 'vpay_rot':
             $r = vb_dep_admin_apply($pdo, substr($d, 5));
@@ -2190,6 +2226,211 @@ function vb_dep_admin_handle(): bool
             return true;
     }
     return false;
+}
+
+/* ------------------------------------------------------------------ unique amount (v5.9.2, OFF by default) */
+
+const VB_DEP_UNIQUE_FLOOR_TOMAN = 100;      // 1000 rial: a subtracted amount never goes below this
+const VB_DEP_UNIQUE_MIN_LIMIT = 1;
+const VB_DEP_UNIQUE_MAX_LIMIT = 50000;
+
+/** Sanitised unique-amount settings: direction add|subtract, min/max in 1..50000 toman with min <= max (else defaults). */
+function vb_dep_unique_cfg(array $s): array
+{
+    $dir = ($s['deposit_unique_direction'] ?? 'add') === 'subtract' ? 'subtract' : 'add';
+    $min = $s['deposit_unique_min'] ?? '';
+    $max = $s['deposit_unique_max'] ?? '';
+    $ok = preg_match('/^\d{1,6}$/', (string) $min) && preg_match('/^\d{1,6}$/', (string) $max)
+        && (int) $min >= VB_DEP_UNIQUE_MIN_LIMIT && (int) $max <= VB_DEP_UNIQUE_MAX_LIMIT && (int) $min <= (int) $max;
+    if (!$ok) {
+        $min = 100;
+        $max = 900;
+    }
+    return ['on' => ($s['deposit_unique_amount'] ?? 'off') === 'on', 'direction' => $dir, 'min' => (int) $min, 'max' => (int) $max];
+}
+
+/**
+ * Pure picker. Returns ['payable' => int toman, 'applied' => bool].
+ * add: base + delta, delta in [min,max]; subtract: base - delta with payable >= 100 toman.
+ * Collisions with $taken are skipped; when nothing is free (or the floor forbids every delta) ⇒ base, applied=false.
+ */
+function vb_dep_pick_unique_toman(int $base, int $min, int $max, string $direction, array $taken): array
+{
+    $fallback = ['payable' => $base, 'applied' => false];
+    if ($base <= 0 || $min < 1 || $max < $min) {
+        return $fallback;
+    }
+    $takenSet = [];
+    foreach ($taken as $t) {
+        $takenSet[(int) $t] = true;
+    }
+    $cands = [];
+    for ($d = $min; $d <= $max; $d++) {
+        $p = $direction === 'subtract' ? $base - $d : $base + $d;
+        if ($direction === 'subtract' && $p < VB_DEP_UNIQUE_FLOOR_TOMAN) {
+            continue;
+        }
+        if ($p === $base || isset($takenSet[$p])) {
+            continue;
+        }
+        $cands[] = $p;
+    }
+    if (!$cands) {
+        return $fallback;
+    }
+    try {
+        $i = random_int(0, count($cands) - 1);
+    } catch (Throwable $e) {
+        $i = mt_rand(0, count($cands) - 1);
+    }
+    return ['payable' => $cands[$i], 'applied' => true];
+}
+
+/** Expected payable amount (toman) of an invoice: the unique row when one exists, else the base price. Read-only, never throws. */
+function vb_dep_expected_toman(PDO $pdo, string $orderId, $basePrice): int
+{
+    $base = (int) round(((float) str_replace([',', '٬'], '', (string) $basePrice)));
+    try {
+        if (!vb_dep_has_table($pdo, 'deposit_invoice_amounts')) {
+            return $base;
+        }
+        $st = $pdo->prepare('SELECT payable_toman FROM deposit_invoice_amounts WHERE id_order = ?');
+        $st->execute([$orderId]);
+        $v = $st->fetchColumn();
+        return $v !== false && (int) $v > 0 ? (int) $v : $base;
+    } catch (Throwable $e) {
+        return $base;
+    }
+}
+
+/** Attach `_vb_expected_rial` to pending rows (one SELECT for all). No-op when the table is absent. Read-only. */
+function vb_dep_attach_expected(PDO $pdo, array $rows): array
+{
+    try {
+        if (!$rows || !vb_dep_has_table($pdo, 'deposit_invoice_amounts')) {
+            return $rows;
+        }
+        $ids = [];
+        foreach ($rows as $r) {
+            $ids[] = (string) $r['id_order'];
+        }
+        $map = [];
+        foreach (array_chunk($ids, 200) as $chunk) {
+            $st = $pdo->prepare('SELECT id_order, payable_rial FROM deposit_invoice_amounts WHERE id_order IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+            $st->execute($chunk);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $x) {
+                $map[(string) $x['id_order']] = (int) $x['payable_rial'];
+            }
+        }
+        foreach ($rows as $k => $r) {
+            if (isset($map[(string) $r['id_order']])) {
+                $rows[$k]['_vb_expected_rial'] = $map[(string) $r['id_order']];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('vb_dep_attach_expected: ' . get_class($e));
+    }
+    return $rows;
+}
+
+/** Amounts (toman) currently claimed by open card-to-card invoices: their payable amounts and their base prices. */
+function vb_dep_unique_taken(PDO $pdo, string $exceptOrder, int $now): array
+{
+    $taken = [];
+    $open = [];
+    $st = $pdo->prepare("SELECT id_order, price FROM Payment_report WHERE Payment_Method = 'cart to cart' AND payment_Status IN ('Unpaid','waiting')
+        AND created_ts IS NOT NULL AND created_ts >= ? LIMIT 2000");
+    $st->execute([$now - 86400]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if ((string) $r['id_order'] === $exceptOrder) {
+            continue;
+        }
+        $open[(string) $r['id_order']] = true;
+        $taken[] = intdiv(vb_dep_price_rial($r['price']), 10);
+    }
+    if (vb_dep_has_table($pdo, 'deposit_invoice_amounts')) {
+        foreach ($pdo->query('SELECT id_order, payable_toman, created_at FROM deposit_invoice_amounts')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ((string) $r['id_order'] !== $exceptOrder && (isset($open[(string) $r['id_order']]) || (int) $r['created_at'] >= $now - 86400)) {
+                $taken[] = (int) $r['payable_toman'];
+            }
+        }
+    }
+    return $taken;
+}
+
+/**
+ * Called right after a card-to-card invoice row is inserted. When unique amount is OFF nothing is written
+ * and the base amount is returned (behaviour identical to 5.9.1). Never throws.
+ * @return array{payable_toman:int,unique_applied:bool}
+ */
+function vb_dep_assign_unique(PDO $pdo, string $orderId, $basePrice, int $now): array
+{
+    $base = (int) round((float) str_replace([',', '٬'], '', (string) $basePrice));
+    $none = ['payable_toman' => $base, 'unique_applied' => false];
+    try {
+        $cfg = vb_dep_unique_cfg(vb_dep_settings($pdo, true));
+        if (!$cfg['on'] || $base <= 0) {
+            return $none;
+        }
+        if (!vb_dep_has_table($pdo, 'deposit_invoice_amounts')) {
+            vb_dep_migrate($pdo);
+            if (!vb_dep_has_table($pdo, 'deposit_invoice_amounts')) {
+                return $none;
+            }
+        }
+        $pick = vb_dep_pick_unique_toman($base, $cfg['min'], $cfg['max'], $cfg['direction'], vb_dep_unique_taken($pdo, $orderId, $now));
+        if (!$pick['applied']) {
+            return $none;
+        }
+        $pdo->prepare('DELETE FROM deposit_invoice_amounts WHERE id_order = ?')->execute([$orderId]);
+        $pdo->prepare('INSERT INTO deposit_invoice_amounts (id_order, base_toman, payable_toman, payable_rial, direction, created_at) VALUES (?,?,?,?,?,?)')
+            ->execute([$orderId, $base, $pick['payable'], $pick['payable'] * 10, $cfg['direction'], $now]);
+        return ['payable_toman' => $pick['payable'], 'unique_applied' => true];
+    } catch (Throwable $e) {
+        error_log('vb_dep_assign_unique: ' . get_class($e));
+        return $none;
+    }
+}
+
+/** What to show for an existing invoice (continue unpaid / receipt notices). */
+function vb_dep_invoice_payable(PDO $pdo, string $orderId, $basePrice): array
+{
+    $base = (int) round((float) str_replace([',', '٬'], '', (string) $basePrice));
+    $p = vb_dep_expected_toman($pdo, $orderId, $basePrice);
+    return ['payable_toman' => $p, 'unique_applied' => $p !== $base && $p > 0];
+}
+
+/** Extra line for the admin receipt notice; '' unless a unique amount was applied (text and buttons unchanged otherwise). */
+function vb_dep_admin_amount_note(PDO $pdo, string $orderId, $basePrice): string
+{
+    try {
+        $r = vb_dep_invoice_payable($pdo, $orderId, $basePrice);
+        if (!$r['unique_applied']) {
+            return '';
+        }
+        return "\n💠 مبلغ یکتا (باید واریز شده باشد): " . number_format($r['payable_toman']) . " تومان — مبلغ اصلی فاکتور: " . number_format((int) round((float) $basePrice)) . " تومان";
+    } catch (Throwable $e) {
+        return '';
+    }
+}
+
+/** The «pay exactly» sentence, only when a unique amount was applied. */
+function vb_dep_exact_notice(bool $applied): string
+{
+    return $applied ? "\n\n⚠️ لطفاً مبلغ را دقیق واریز نمایید." : '';
+}
+
+/**
+ * Amount text for the payment message. Off / not applied ⇒ the old formatted base amount unchanged.
+ * Applied ⇒ «payable» and, for the copy button, the payable number.
+ */
+function vb_dep_payment_amount_view(PDO $pdo, string $orderId, $basePrice, string $oldFormatted, bool $assign): array
+{
+    $r = $assign ? vb_dep_assign_unique($pdo, $orderId, $basePrice, time()) : vb_dep_invoice_payable($pdo, $orderId, $basePrice);
+    if (!$r['unique_applied']) {
+        return ['text' => $oldFormatted, 'copy' => null, 'applied' => false];
+    }
+    return ['text' => number_format($r['payable_toman']), 'copy' => (string) $r['payable_toman'], 'applied' => true];
 }
 
 /* ------------------------------------------------------------------ OCR step (cron) */
@@ -2240,7 +2481,7 @@ function vb_dep_process_ocr(PDO $pdo, array $row, int $now, callable $fetch, cal
     if (isset($r['error'])) {
         return $fail('normalize:' . $r['error']);
     }
-    $r = vb_dep_resolve_receipt_unit($r, vb_dep_price_rial($row['price'] ?? 0), $oid);
+    $r = vb_dep_resolve_receipt_unit($r, vb_dep_expected_toman($pdo, (string) $oid, $row['price'] ?? 0) * 10, $oid);
     $min = vb_dep_ocr_min_conf($s);
     if ($r['confidence'] < $min) {
         vb_dep_save_receipt($pdo, $oid, $r, 'ocr_confirm', $sha);

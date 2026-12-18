@@ -149,7 +149,7 @@ check($c === 404, 'no path and no action ⇒ 404');
 
 // ---- ping
 [$c, $raw, $j] = http($port, '/deposit_api.php/hook', $J(['event' => 'ping', 'store' => 'تست']));
-check($c === 200 && $raw === '{"ok":true}', '/hook ping with a display name ⇒ 200 {"ok":true}');
+check($c === 200 && $raw === '{"ok":true,"features":["inquiry"]}', '/hook ping with a display name ⇒ 200 with features:[inquiry]');
 [$c, $raw, $j] = http($port, '/deposit_api.php/hook', $J(['event' => 'bogus']));
 check($c === 400, '/hook unknown event ⇒ 400');
 [$c, $raw, $j] = http($port, '/deposit_api.php?action=ping', $J(['store' => $store]));
@@ -192,6 +192,18 @@ $pdo->exec('ALTER TABLE deposit_events RENAME TO deposit_events_x');
 [$c] = http($port, '/deposit_api.php/hook', $J(['event' => 'ping']));
 check($c === 503, 'DB problem ⇒ 503 (never 2xx)');
 $pdo->exec('ALTER TABLE deposit_events_x RENAME TO deposit_events');
+
+// ---- ping amount_mode (v5.9.2)
+$uqGet = function () use ($pdo) { $q = $pdo->prepare("SELECT ValuePay FROM PaySetting WHERE NamePay = 'deposit_unique_amount'"); $q->execute(); $v = $q->fetchColumn(); return $v === false ? 'off' : $v; };
+check($uqGet() === 'off', 'unique amount is off by default');
+[$c, $raw] = http($port, '/deposit_api.php/hook', $J(['event' => 'ping', 'store' => 'تست', 'amount_mode' => 'unique']));
+check($c === 200 && $raw === '{"ok":true,"features":["inquiry"]}' && $uqGet() === 'on', 'signed ping amount_mode=unique ⇒ on');
+[$c, $raw] = http($port, '/deposit_api.php/hook', $J(['event' => 'ping', 'store' => 'تست']));
+check($c === 200 && $uqGet() === 'on', 'signed ping without amount_mode ⇒ unchanged');
+[$c, $raw] = http($port, '/deposit_api.php/hook', $J(['event' => 'ping', 'store' => 'تست', 'amount_mode' => 'fixed']));
+check($c === 200 && $uqGet() === 'off', 'signed ping amount_mode=fixed ⇒ off');
+[$c] = http($port, '/deposit_api.php/hook', $J(['event' => 'ping', 'amount_mode' => 'unique']), ['noauth' => true]);
+check($c === 401 && $uqGet() === 'off', 'unauthenticated ping cannot change amount mode');
 
 $log = (string) @file_get_contents($errLog);
 check($log === '' || (strpos($log, $tok) === false && strpos($log, (string) $S['deposit_sms_secret']) === false && strpos($log, 'sha256=') === false && strpos($log, 'Bearer') === false), 'server error log contains no token, secret or signature');

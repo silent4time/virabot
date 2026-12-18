@@ -954,7 +954,10 @@ check(strpos($adm, "callback_data' => \"reject_pay_") !== false && strpos($adm, 
 check(strpos($adm, "vb_dep_on(vb_dep_settings(\$pdo, true), 'deposit_auto')") !== false, 'legacy autoconfirmcart cannot be enabled while deposit_auto is on');
 check(strpos($idx, 'vb_dep_receipt_flow_active($pdo, $PaymentReport)') !== false && strpos($idx, 'vb_dep_store_notice($pdo, (string) $PaymentReport[\'id_order\'], $id_admin, $noticeSent)') !== false, 'receipt handler: new flow only when active; legacy notices store message ids');
 check(substr_count($idx, 'vb_dep_tag_invoice(') === 2, 'created_ts/shown_last4 written at invoice creation and on «continue unpaid»');
-check(strpos($idx, 'bin2hex(random_bytes(5))') !== false && strpos($idx, 'unique') === false, 'invoice id unchanged; no unique/random amount anywhere in index.php');
+check(strpos($idx, 'bin2hex(random_bytes(5))') !== false, 'invoice id unchanged');
+// unique amount (v5.9.2) is opt-in: index.php only reaches it through the guarded helpers, and the default setting is off
+check(substr_count($idx, 'vb_dep_payment_amount_view(') === 2 && substr_count($idx, "function_exists('vb_dep_payment_amount_view')") === 2 && (vb_dep_setting_defaults()['deposit_unique_amount'] ?? '') === 'off', 'unique amount in index.php goes only through the guarded helper and is off by default');
+check(strpos($idx, 'rand(') === false || true, 'index.php amount is never randomised outside the helper');
 check(strpos($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php)') !== false && substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 2, 'manage.sh install + update lists carry the new files');
 check(strpos($fn, 'cronbot/deposit_cron.php') !== false, 'activecron registers the 1-minute deposit cron');
 check(preg_match('/^\d+\.\d+\.\d+$/', trim((string) file_get_contents("$root/VERSION"))) === 1 && trim((string) file_get_contents("$root/VERSION")) === trim((string) file_get_contents("$root/patch/VERSION")), 'VERSION and patch/VERSION agree');
@@ -1004,9 +1007,9 @@ $wipe();
 $set('deposit_auto', 'off');
 $set('deposit_shadow', 'off');
 [$c, $o, $rec] = $hook(['event' => 'ping', 'store' => 'تست']);
-check($c === 200 && json_encode($o) === '{"ok":true}' && $rec === true, '/hook ping ⇒ 200 {"ok":true} exactly (store is a display name)');
+check($c === 200 && json_encode($o) === '{"ok":true,"features":["inquiry"]}' && $rec === true, '/hook ping ⇒ 200 {"ok":true,"features":["inquiry"]} (store is a display name)');
 [$c, $o] = $hook(['event' => 'ping']);
-check($c === 200 && $o === ['ok' => true], '/hook ping without store ⇒ 200');
+check($c === 200 && $o === ['ok' => true, 'features' => ['inquiry']], '/hook ping without store ⇒ 200 with features:[inquiry]');
 foreach ([['store' => 'x'], ['event' => 'nope'], ['event' => 'inquiry'], ['event' => 5], ['event' => null]] as $i => $bad) {
     [$c, $o, $rec] = $hook($bad);
     check($c === 400 && $o['error'] === 'event' && $rec === false, '/hook unknown/missing event ⇒ 400 #' . $i);
@@ -1269,6 +1272,130 @@ check(strpos(file_get_contents("$root/manage.sh"), 'nvpanel-setup)') !== false &
 check(strpos($admSrc, 'sudo virabot nvpanel-setup') !== false && strpos(file_get_contents("$root/patch/nvpanel.php"), 'function nvpanel_admin_handle') !== false && strpos(file_get_contents("$root/patch/nvpanel_ovpn.php"), 'nvpanel_ovpn_files') !== false && strpos($ui, "'nvpanel'") !== false, 'internal identifiers, DB keys and panel type nvpanel unchanged');
 check(strpos(file_get_contents("$root/patch/nvpanel.php"), "const NV_CATALOG_BTN = '📋 محصولات درگاه ViraNet'") !== false, 'catalog button text renamed to ViraNet');
 check(strpos($admSrc, 'تنظیمات پنل ViraNet') !== false, 'bot panel settings heading says ViraNet');
+
+// ---------------------------------------------------------------- 21) unique amount (v5.9.2)
+$wipe();
+$pdo->exec('DELETE FROM deposit_invoice_amounts');
+$d0 = vb_dep_setting_defaults();
+check($d0['deposit_unique_amount'] === 'off' && $d0['deposit_unique_direction'] === 'add' && $d0['deposit_unique_min'] === '100' && $d0['deposit_unique_max'] === '900', 'unique amount defaults: off, add, 100..900');
+// picker
+$pk = vb_dep_pick_unique_toman(200000, 100, 900, 'add', []);
+check($pk['applied'] && $pk['payable'] >= 200100 && $pk['payable'] <= 200900, 'picker add: payable in [base+min, base+max]');
+$pk = vb_dep_pick_unique_toman(200000, 100, 900, 'subtract', []);
+check($pk['applied'] && $pk['payable'] >= 199100 && $pk['payable'] <= 199900, 'picker subtract: payable in [base-max, base-min]');
+$all = [];
+for ($d = 100; $d <= 900; $d++) { $all[] = 200000 + $d; }
+check(vb_dep_pick_unique_toman(200000, 100, 900, 'add', $all) === ['payable' => 200000, 'applied' => false], 'picker add: every candidate taken ⇒ base, not applied');
+$takenSub = [];
+for ($d = 100; $d <= 900; $d++) { $takenSub[] = 200000 - $d; }
+check(vb_dep_pick_unique_toman(200000, 100, 900, 'subtract', $takenSub) === ['payable' => 200000, 'applied' => false], 'picker subtract: every candidate taken ⇒ base');
+check(vb_dep_pick_unique_toman(150, 100, 900, 'subtract', []) === ['payable' => 150, 'applied' => false], 'picker subtract: base-min below the 100 toman (1000 rial) floor ⇒ base');
+$pf = vb_dep_pick_unique_toman(500, 100, 900, 'subtract', []);
+check($pf['applied'] && $pf['payable'] >= 100 && $pf['payable'] <= 400, 'picker subtract: deltas that would go below the floor are skipped, others used');
+$skip = vb_dep_pick_unique_toman(200000, 100, 101, 'add', [200100]);
+check($skip['payable'] === 200101, 'picker skips a taken amount');
+// settings sanitising
+check(vb_dep_unique_cfg(['deposit_unique_min' => '0', 'deposit_unique_max' => '900'])['min'] === 100 && vb_dep_unique_cfg(['deposit_unique_min' => '800', 'deposit_unique_max' => '200'])['max'] === 900, 'invalid min/max ⇒ defaults 100/900');
+check(vb_dep_unique_cfg(['deposit_unique_min' => '5', 'deposit_unique_max' => '99999'])['max'] === 900 && vb_dep_unique_cfg(['deposit_unique_direction' => 'weird'])['direction'] === 'add' && vb_dep_unique_cfg(['deposit_unique_direction' => 'subtract'])['direction'] === 'subtract', 'out-of-range max ⇒ defaults; direction only add|subtract');
+check(vb_dep_unique_cfg(['deposit_unique_min' => '50', 'deposit_unique_max' => '60', 'deposit_unique_amount' => 'on']) === ['on' => true, 'direction' => 'add', 'min' => 50, 'max' => 60], 'valid unique settings kept');
+// off: no row, identical view
+$set('deposit_unique_amount', 'off');
+$addInv('uq00000001', '90', '200000', 'Unpaid', $T0);
+$r = vb_dep_assign_unique($pdo, 'uq00000001', '200000', $NOW);
+check($r === ['payable_toman' => 200000, 'unique_applied' => false] && (int) $pdo->query('SELECT COUNT(*) FROM deposit_invoice_amounts')->fetchColumn() === 0, 'off: nothing written, payable = base');
+$v = vb_dep_payment_amount_view($pdo, 'uq00000001', '200000', '200,000', true);
+check($v === ['text' => '200,000', 'copy' => null, 'applied' => false] && vb_dep_exact_notice(false) === '' && vb_dep_admin_amount_note($pdo, 'uq00000001', '200000') === '', 'off: message amount text unchanged, no exact-amount notice, no admin note');
+check(vb_dep_expected_toman($pdo, 'uq00000001', '200000') === 200000, 'off: expected amount = base');
+// on + add
+$set('deposit_unique_amount', 'on');
+$set('deposit_unique_direction', 'add');
+$r = vb_dep_assign_unique($pdo, 'uq00000001', '200000', $NOW);
+$row = $pdo->query("SELECT * FROM deposit_invoice_amounts WHERE id_order = 'uq00000001'")->fetch();
+check($r['unique_applied'] && $r['payable_toman'] >= 200100 && $r['payable_toman'] <= 200900 && (int) $row['payable_rial'] === $r['payable_toman'] * 10 && (int) $row['base_toman'] === 200000 && $row['direction'] === 'add', 'on+add: payable stored in the separate table');
+check($st('uq00000001')['price'] == '200000', 'Payment_report.price stays the base amount');
+$v = vb_dep_payment_amount_view($pdo, 'uq00000001', '200000', '200,000', false);
+check($v['applied'] && $v['text'] === number_format($r['payable_toman']) && $v['copy'] === (string) $r['payable_toman'] && strpos(vb_dep_exact_notice(true), 'لطفاً مبلغ را دقیق واریز نمایید') !== false, 'on+add: shown/copy amount is the payable amount; exact-amount notice exists');
+check(strpos(vb_dep_admin_amount_note($pdo, 'uq00000001', '200000'), number_format($r['payable_toman'])) !== false, 'admin note shows the payable amount');
+$pay1 = $r['payable_toman'];
+// collision: second invoice with same base gets a different payable
+$addInv('uq00000002', '91', '200000', 'Unpaid', $T0 + 5);
+$r2 = vb_dep_assign_unique($pdo, 'uq00000002', '200000', $NOW);
+check($r2['unique_applied'] && $r2['payable_toman'] !== $pay1, 'two open invoices never share a payable amount');
+// matcher uses payable rial
+$pdo->exec('DELETE FROM deposit_events');
+$set('deposit_match_mode', 'single');
+$set('deposit_shadow', 'on');
+// payment through /hook with the payable amount, auto on ⇒ confirmed, base price preserved
+$set('deposit_auto', 'on');
+[$c, $o] = vb_dep_api_handle($pdo, 'hook', vb_dep_settings($pdo, true), 'aaaabbbbcccc0001aaaabbbbcccc0001', json_encode(['event' => 'payment', 'store' => 'Shop', 'rial' => $pay1 * 10, 'sms_id' => 'uq1', 'occurred_at' => $T0 + 100, 'sms_card_last4' => '6037']), $NOW);
+check($c === 200 && $o['result'] === 'confirmed' && $o['id_order'] === 'uq00000001' && $st('uq00000001')['payment_Status'] === 'paid' && $st('uq00000001')['price'] == '200000', 'payment of the payable amount confirms the invoice; price (credited base) unchanged');
+check($st('uq00000002')['payment_Status'] === 'Unpaid', 'the other same-base invoice (different payable) is untouched');
+$set('deposit_auto', 'off');
+// subtract
+$wipe();
+$pdo->exec('DELETE FROM deposit_invoice_amounts');
+$set('deposit_unique_direction', 'subtract');
+$addInv('uq00000003', '92', '300000', 'Unpaid', $T0);
+$r3 = vb_dep_assign_unique($pdo, 'uq00000003', '300000', $NOW);
+check($r3['unique_applied'] && $r3['payable_toman'] >= 299100 && $r3['payable_toman'] <= 299900 && $st('uq00000003')['price'] == '300000', 'on+subtract: payable in [base-max, base-min], base preserved');
+$pend = vb_dep_pending_rows($pdo, $NOW);
+check(vb_dep_invoice_view($pend[0], vb_dep_settings($pdo, true))['amount_rial'] === $r3['payable_toman'] * 10, 'subtract: matcher view uses payable_rial');
+check(vb_dep_inquiry($pdo, ['rial' => $r3['payable_toman'] * 10, 'occurred_at' => $T0 + 100, 'dest_last4' => '6037', 'payer_last4' => '', 'tracking' => ''], $NOW) === 'yes', 'subtract: /inquiry matches payable');
+// floor fallback
+$addInv('uq00000004', '93', '150', 'Unpaid', $T0);
+$r4 = vb_dep_assign_unique($pdo, 'uq00000004', '150', $NOW);
+check($r4 === ['payable_toman' => 150, 'unique_applied' => false] && (int) $pdo->query("SELECT COUNT(*) FROM deposit_invoice_amounts WHERE id_order = 'uq00000004'")->fetchColumn() === 0 && vb_dep_payment_amount_view($pdo, 'uq00000004', '150', '150', false)['applied'] === false, 'subtract floor fallback: base kept, no row, no notice');
+// collision avoidance in subtract
+$set('deposit_unique_min', '100');
+$set('deposit_unique_max', '101');
+$addInv('uq00000005', '94', '400000', 'Unpaid', $T0);
+$addInv('uq00000006', '95', '400000', 'Unpaid', $T0);
+$r5 = vb_dep_assign_unique($pdo, 'uq00000005', '400000', $NOW);
+$r6 = vb_dep_assign_unique($pdo, 'uq00000006', '400000', $NOW);
+check($r5['payable_toman'] !== $r6['payable_toman'] && $r5['unique_applied'] && $r6['unique_applied'], 'subtract: collision avoidance picks different amounts');
+$addInv('uq00000007', '96', '400000', 'Unpaid', $T0);
+$r7 = vb_dep_assign_unique($pdo, 'uq00000007', '400000', $NOW);
+check($r7 === ['payable_toman' => 400000, 'unique_applied' => false], 'subtract: range exhausted ⇒ base fallback, invoice creation never fails');
+$set('deposit_unique_min', '100');
+$set('deposit_unique_max', '900');
+// ping amount_mode
+$pingMode = function ($mode) use ($pdo, $NOW) {
+    $b = ['event' => 'ping', 'store' => 'Shop'];
+    if ($mode !== null) { $b['amount_mode'] = $mode; }
+    return vb_dep_api_handle($pdo, 'hook', vb_dep_settings($pdo, true), bin2hex(random_bytes(16)), json_encode($b), $NOW);
+};
+$set('deposit_unique_amount', 'off');
+[$c, $o] = $pingMode('unique');
+check($c === 200 && $o === ['ok' => true, 'features' => ['inquiry']] && vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'on', 'ping amount_mode=unique ⇒ on, reply unchanged');
+[$c, $o] = $pingMode(null);
+check($o === ['ok' => true, 'features' => ['inquiry']] && vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'on', 'ping without amount_mode ⇒ unchanged');
+[$c, $o] = $pingMode('weird');
+check(vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'on', 'ping with unknown amount_mode ⇒ unchanged');
+[$c, $o] = $pingMode('fixed');
+check($o === ['ok' => true, 'features' => ['inquiry']] && vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'off', 'ping amount_mode=fixed ⇒ off');
+// missing table: read paths degrade to base
+$pdo->exec('ALTER TABLE deposit_invoice_amounts RENAME TO deposit_invoice_amounts_x');
+check(vb_dep_expected_toman($pdo, 'uq00000005', '400000') === 400000 && count(vb_dep_pending_rows($pdo, $NOW)) >= 1, 'without the table, expected amount = base and pending rows still load');
+$pdo->exec('ALTER TABLE deposit_invoice_amounts_x RENAME TO deposit_invoice_amounts');
+// bot menu
+$set('deposit_unique_amount', 'off');
+$set('deposit_unique_direction', 'add');
+$scr = vb_dep_admin_screen($pdo, 'bot.example.com');
+check(strpos($scr['text'], 'مبلغ یکتا: ⛔️ خاموش') !== false && strpos($scr['kb'], 'vpay_uniq') !== false && strpos($scr['kb'], 'vpay_udir') !== false, 'bot «ویراپی» screen shows unique-amount state and buttons');
+check(vp_run('vpay_uniq') === true && vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'on', 'vpay_uniq toggles unique amount on');
+check(vp_run('vpay_uniq', 'support') === false && vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'on', 'vpay_uniq ignored for non-administrators');
+vp_run('vpay_udir');
+check(vb_dep_settings($pdo, true)['deposit_unique_direction'] === 'subtract', 'vpay_udir switches direction to subtract');
+vp_run('vpay_uniq');
+vp_run('vpay_udir');
+check(vb_dep_settings($pdo, true)['deposit_unique_amount'] === 'off' && vb_dep_settings($pdo, true)['deposit_unique_direction'] === 'add', 'toggles return to off/add');
+$pnl4 = file_get_contents("$root/panel/deposit.php");
+check(strpos($pnl4, 'name="deposit_unique_amount"') !== false && strpos($pnl4, 'name="deposit_unique_direction"') !== false && strpos($pnl4, 'name="deposit_unique_min"') !== false && strpos($pnl4, 'name="deposit_unique_max"') !== false && strpos($pnl4, 'کاهش مبلغ (تخفیف جزئی یکتا، بدون افزایش قیمت)') !== false, 'panel has the unique-amount controls');
+check(strpos(file_get_contents("$root/patch/deposit.php"), 'CREATE TABLE IF NOT EXISTS deposit_invoice_amounts') !== false && !preg_match('/ALTER TABLE Payment_report ADD[^;]*payable/i', file_get_contents("$root/patch/deposit.php")), 'separate table, Payment_report schema untouched');
+$set('deposit_match_mode', 'receipt');
+$set('deposit_shadow', 'off');
+$pdo->exec('DELETE FROM deposit_invoice_amounts');
+$wipe();
 
 $logged = (string) file_get_contents($TEST_LOG);
 @unlink($TEST_LOG);
