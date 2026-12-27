@@ -7,12 +7,12 @@
 نسخه‌های قبلی فقط صف می‌ساختند و زمان‌بندی نداشتند. ربات وب نمی‌تواند و نباید خودش مجوز ریشه بگیرد. پس از انتشار رسمی ۵٫۹٫۴، این دستورها را **یک بار** با دسترسی مدیر سرور در SSH اجرا کنید:
 
 ```bash
-sudo bash -c 'set -e; d=$(mktemp -d /root/virabot-bootstrap.XXXXXXXX); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://raw.githubusercontent.com/silent4time/virabot/v5.9.4/install.sh -o "$d/install.sh"; printf "%s  %s\n" c7ff9f708992f939974b1c690284537abed5b46a42961dc6cd8545bd69160b1a "$d/install.sh" | sha256sum -c -; for f in virabot-update.zip virabot-update.zip.sha256; do curl -fsSL "https://github.com/silent4time/virabot/releases/download/v5.9.4/$f" -o "$d/$f"; done; (cd "$d" && sha256sum -c virabot-update.zip.sha256); VIRABOT_UPDATED=1 bash "$d/install.sh" "$d/virabot-update.zip" update-bootstrap'
+sudo bash -c 'set -e; d=$(mktemp -d /root/virabot-bootstrap.XXXXXXXX); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://raw.githubusercontent.com/silent4time/virabot/v5.9.4/install.sh -o "$d/install.sh"; printf "%s  %s\n" 22cf0547c0858492cebed8b11df34b35cb2bab46aaa0c06f10094b16bc9e378a "$d/install.sh" | sha256sum -c -; for f in virabot-update.zip virabot-update.zip.sha256; do curl -fsSL "https://github.com/silent4time/virabot/releases/download/v5.9.4/$f" -o "$d/$f"; done; (cd "$d" && sha256sum -c virabot-update.zip.sha256); VIRABOT_UPDATED=1 bash "$d/install.sh" "$d/virabot-update.zip" update-bootstrap'
 ```
 
 در یادداشت انتشار رسمی فرمانِ دقیق با شناسهٔ ثابت کامیت و هش بسته نیز ارائه می‌شود. اسکریپت مدیریت از انتشار رسمی و فایل SHA-256 بررسی و روی مسیر ریشه نصب می‌شود؛ فرمان `update-bootstrap` فقط زمان‌بندی را برای نصب‌های ثبت‌شده فعال می‌کند و ربات یا پایگاه داده را دوباره نصب نمی‌کند. بعد از آن داخل ربات با مدیر اصلی به منوی «🔄 به‌روزرسانی ویرابات» بروید، نصب نسخه را تأیید کنید و وضعیت را تازه‌سازی کنید. اگر از قبل صفی برای نسخهٔ قدیمی‌تر مانده، کارگر آن را رد می‌کند و می‌توانید آخرین نسخه را دوباره انتخاب کنید.
 
-نصب تازهٔ ۵٫۹٫۴ این راه‌اندازی را در نصب‌کننده انجام می‌دهد. در سیستم Debian/Ubuntu با Apache، MariaDB و systemd، کارگر پس از شروع سیستم و سپس معمولاً هر یک دقیقه صف را بررسی می‌کند. فقط کارگرِ سرویس و تایمر سیستمی را ریشه نصب می‌کند و خودش با حساب `www-data` و محدودیت‌های systemd اجرا می‌شود. هیچ sudo یا دسترسی ریشه به ربات یا پیشخوان داده نمی‌شود.
+مسیر مدیریت `/opt/virabot-src` و مسیرهای بالادستی آن باید تحت مالکیت ریشه و غیرقابل‌نوشتن برای کاربران غیرمدیر باشند؛ نصب‌کننده مسیر ناامن را رد می‌کند. نصب تازهٔ ۵٫۹٫۴ این راه‌اندازی را در نصب‌کننده انجام می‌دهد. در سیستم Debian/Ubuntu با Apache، MariaDB و systemd، کارگر پس از شروع سیستم و سپس معمولاً هر یک دقیقه صف را بررسی می‌کند. فقط کارگرِ سرویس و تایمر سیستمی را ریشه نصب می‌کند و خودش با حساب `www-data` و محدودیت‌های systemd اجرا می‌شود. هیچ sudo یا دسترسی ریشه به ربات یا پیشخوان داده نمی‌شود.
 
 ## استفاده روزمره
 

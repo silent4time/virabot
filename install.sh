@@ -240,10 +240,12 @@ import pathlib,stat,sys
 p=pathlib.Path(sys.argv[1])
 for d in p.parents:
     st=d.lstat()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022: sys.exit(1)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        sys.exit(f"[x] Management source parent is not root-owned and protected: {d}")
 if p.exists() or p.is_symlink():
     st=p.lstat()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022: sys.exit(1)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        sys.exit(f"[x] Existing management source is not a protected root-owned directory: {p}")
 PYROOT
 STAGED="$(mktemp -d /opt/.virabot-src-new.XXXXXXXX)"
 cp -a "$FOUND"/. "$STAGED/"

@@ -13,6 +13,13 @@ BOOTSTRAP=/root/virabot-ci-bootstrap
 for dir in "$SRC" "$APP" "$OUTSIDE" "$SUPPORT" "$LINK" "$ROOT_SENTINEL" "$BOOTSTRAP" /etc/virabot /etc/virabot-auto-update /opt/virabot-src /usr/local/bin/virabot; do
   [[ ! -e "$dir" && ! -L "$dir" ]] || { echo "Unexpected existing installation; refusing CI fixture"; exit 1; }
 done
+# Hosted Actions sometimes gives its tool-cache parent /opt group-write
+# permission. The production installer must refuse an unsafe root source path;
+# tighten only the disposable runner's root-owned /opt, never relax validation.
+stat -c '%A %u:%g %n' / /opt
+[[ -d /opt && ! -L /opt ]] || { echo "Hosted runner has a nonstandard /opt symlink"; exit 1; }
+sudo chown root:root /opt
+sudo chmod go-w /opt
 sudo systemctl start mariadb
 # Names are fixed and reserved to this disposable runner; refuse existing schema.
 [[ -z "$(sudo mariadb -N -e "SHOW DATABASES LIKE 'vb_auto_ci'")" ]] || exit 1
