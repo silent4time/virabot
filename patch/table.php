@@ -1390,7 +1390,15 @@ if ($check && $check->rowCount() != 0) {
     $pdo->exec("ALTER TABLE `user` DROP `ref_code`");
 }
 // v5.7.0 panel sync tables (panel_accounts, panel_account_keys, sync_clients, sync_settings)
-try { if (function_exists('ps_migrate')) ps_migrate($pdo); } catch (Throwable $e) { if ($vbStrictMigration) { throw $e; }  error_log('ps_migrate: ' . $e->getMessage()); }
+try {
+    $psOk = function_exists('ps_migrate') ? ps_migrate($pdo) : false;
+    if ($vbStrictMigration && !$psOk) {
+        throw new RuntimeException('Panel sync migration did not complete');
+    }
+} catch (Throwable $e) {
+    if ($vbStrictMigration) { throw $e; }
+    error_log('ps_migrate: ' . $e->getMessage());
+}
 // deposit auto-confirm (SPEC §3/App. D): tables, Payment_report columns, PaySetting rows — idempotent, all switches off
 try {
     if (!function_exists('vb_dep_migrate') && is_file(__DIR__ . '/deposit.php')) {
@@ -1403,6 +1411,26 @@ try {
     error_log('vb_dep_migrate: ' . $e->getMessage());
 }
 if ($vbStrictMigration) {
+    // Some legacy migration helpers report errors by return value. Check the
+    // actual critical schema before emitting the worker's completion marker.
+    foreach (['user', 'setting', 'admin', 'PaySetting', 'Payment_report', 'card_number', 'invoice',
+              'marzban_panel', 'panel_accounts', 'panel_account_keys', 'sync_clients', 'sync_settings',
+              'deposit_events', 'deposit_api_events', 'deposit_invoice_amounts'] as $table) {
+        if (!function_exists('vb_dep_has_table') || !vb_dep_has_table($pdo, $table)) {
+            throw new RuntimeException('Required migration table is missing');
+        }
+    }
+    foreach (['card_number' => ['account_number', 'iban'], 'panel_accounts' => ['miss_count'],
+              'Payment_report' => ['created_ts', 'shown_last4', 'remind_sent']] as $table => $cols) {
+        foreach ($cols as $column) {
+            if (!vb_dep_has_column($pdo, $table, $column)) {
+                throw new RuntimeException('Required migration column is missing');
+            }
+        }
+    }
+    if (!vb_dep_has_unique_dedup($pdo) || ps_setting('instance_id') === null) {
+        throw new RuntimeException('Required migration invariant failed');
+    }
     // The worker checks both enabled webhooks separately, including their
     // existing secret. Do not register an unprotected webhook here.
     echo "\nVIRABOT_MIGRATION_OK\n";

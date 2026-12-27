@@ -99,7 +99,13 @@ def prepare_schema(app, source):
         script.write_text(actual.replace(old, '    echo "CI_BASELINE_READY\\n";'))
         env = dict(os.environ)
         env.pop("VIRABOT_AUTO_UPDATE", None)
-        assert b"CI_BASELINE_READY" in php(app, "-d", "disable_functions=curl_exec", str(script), env=env)
+        output = php(app, "-d", "disable_functions=curl_exec", str(script), env=env)
+        if b"CI_BASELINE_READY" not in output:
+            print("Baseline fixture stdout: " + output.decode(errors="replace")[-4000:], flush=True)
+            for log in sorted(app.glob("error_log*")):
+                if log.is_file() and not log.is_symlink():
+                    print(str(log.name) + ": " + log.read_text(errors="replace")[-2000:], flush=True)
+            raise AssertionError("baseline schema initialization did not reach completion")
     finally:
         script.write_text(actual)
     db_assertions(app, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='Payment_report'", 1)
@@ -141,6 +147,9 @@ def main():
     result = worker.process(args.app, package_get=package_get, php_run=run_with_stub)
     status = json.loads((args.app / "storage/update-status.json").read_text())
     if result != 0:
+        for log in sorted(args.app.glob("error_log*")):
+            if log.is_file() and not log.is_symlink():
+                print(str(log.name) + ": " + log.read_text(errors="replace")[-2000:], flush=True)
         raise AssertionError("real MariaDB migration/dump failed: " + str(status))
     assert status["state"] == "applied" and test_calls == ["real-migration", "webhook-stub"]
     assert (args.app / "VERSION").read_text().strip() == "5.9.4"

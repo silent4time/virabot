@@ -52,6 +52,20 @@ $ENABLE_TELEGRAM = $ENABLE_BALE = false;
     ob_start();
     try {
         require $cfgFile;
+        if (getenv('VIRABOT_AUTO_UPDATE') === '1') {
+            // The live bot gives DB-stored Bale token overrides precedence
+            // over the original config; check the same effective credentials.
+            if (!empty($TELEGRAM_APIKEY)) {
+                $APIKEY = $TELEGRAM_APIKEY;
+            }
+            if (!empty($ENABLE_BALE) && isset($pdo) && $pdo instanceof PDO) {
+                $st = $pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay='bale_bot_token'");
+                $override = $st->fetchColumn();
+                if (is_string($override) && $override !== '') {
+                    $BALE_APIKEY = $override;
+                }
+            }
+        }
     } catch (Throwable $e) {
         if (getenv('VIRABOT_AUTO_UPDATE') === '1') { throw $e; }
     }
