@@ -25,3 +25,14 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           TEST_PHP: /usr/bin/php
         run: python3 tests/auto_update_worker_test.py
+  mariadb-systemd-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install disposable MariaDB and PHP dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mariadb-server mariadb-client php-cli php-mysql php-mbstring php-curl php-xml php-zip php-gd php-intl
+      - name: Real schema, dump and generated sandbox integration
+        run: bash tests/auto_update_integration_ci.sh

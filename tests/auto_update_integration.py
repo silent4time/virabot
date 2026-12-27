@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Hosted CI only: real MariaDB migration + dump, generated systemd sandbox.
+
+App and DB are disposable, fabricated values. No real bot token or HTTP
+webhook request; the webhook boundary is deliberately stubbed. All app code
+runs as www-data under the service's actual confinement.
+"""
+import argparse
+import gzip
+import importlib.util
+import json
+import os
+from pathlib import Path
+import pwd
+import shutil
+import subprocess
+import tempfile
+import time
+
+SUPPORT = Path("/usr/local/libexec/virabot-auto-update")
+spec = importlib.util.spec_from_file_location("installed_worker", SUPPORT / "auto_worker.py")
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+
+
+def php(app, *args, **kwargs):
+    result = subprocess.run(["/usr/bin/php", *args], cwd=app, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240, **kwargs)
+    if result.returncode:
+        # No real or secret-bearing data in this fixture. Limit output regardless.
+        raise AssertionError(result.stderr.decode(errors="replace")[-2000:])
+    return result.stdout
+
+
+def db_assertions(app, query, expected):
+    fixture = r'''require "config.php";
+        if (!($pdo instanceof PDO)) exit(1);
+        $r=$pdo->query($argv[1])->fetchColumn();
+        echo json_encode($r);'''
+    actual = json.loads(php(app, "-r", fixture, query).decode())
+    if str(actual) != str(expected):
+        raise AssertionError("scratch DB assertion failed")
+
+
+def enqueue(app, ver, job_id):
+    now = int(time.time())
+    job = dict(v=1, action="apply_release", id=job_id, version=ver,
+               admin_id="1234", created=now, expires=now+86400)
+    d = app / "storage/update-queue/pending"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / (job_id + ".json")).write_text(json.dumps(job))
+
+
+def check_sandbox(app, outside):
+    assert os.geteuid() == pwd.getpwnam("www-data").pw_uid != 0
+    fields = {}
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if ":" in line:
+            key, val = line.split(":",1)
+            fields[key] = val.strip()
+    assert fields["NoNewPrivs"] == "1"
+    assert int(fields["CapEff"], 16) == 0
+    assert outside.read_text() == "outside-unchanged\n"
+    try:
+        with outside.open("a") as fp:
+            fp.write("blocked-write\n")
+    except OSError:
+        pass
+    else:
+        raise AssertionError("generated sandbox allowed writing outside the application")
+    assert outside.read_text() == "outside-unchanged\n"
+    probe = app / "ci-probe"
+    probe.write_text("ok")
+    probe.unlink()
+    print("Verified actual www-data UID, no new privileges, zero capabilities and scoped write access.")
+
+
+def prepare_schema(app, source):
+    # Create a baseline scratch app using shipped files. Historical initialization
+    # is intentionally non-strict. Suppress its final external webhook in this
+    # fixture only; actual update below uses the unmodified strict table.php.
+    with tempfile.TemporaryDirectory(prefix="virabot-ci-stage-") as directory:
+        plan = worker.stage_plan(source, Path(directory))
+        tree = worker.SafeTree(app)
+        try:
+            for rel, src in plan.items():
+                if rel != "VERSION":
+                    tree.write(rel, src.read_bytes())
+            tree.write("VERSION", b"5.9.3\n")
+        finally:
+            tree.close()
+    script = app / "table.php"
+    actual = script.read_text()
+    old = '''    telegram('setwebhook', [
+        'url' => "https://$domainhosts/index.php"
+    ]);'''
+    assert old in actual
+    try:
+        script.write_text(actual.replace(old, '    echo "CI_BASELINE_READY\\n";'))
+        env = dict(os.environ)
+        env.pop("VIRABOT_AUTO_UPDATE", None)
+        assert b"CI_BASELINE_READY" in php(app, "-d", "disable_functions=curl_exec", str(script), env=env)
+    finally:
+        script.write_text(actual)
+    db_assertions(app, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='Payment_report'", 1)
+    php(app, "-r", '''require "config.php"; $pdo->exec("INSERT INTO card_number (cardnumber,namecard,account_number,iban) VALUES ('6037991234566037','ci-fixture','00012345',NULL)");''')
+    db_assertions(app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
+    print("Initialized scratch MariaDB with actual ViraBot baseline schema and fabricated data.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("app", type=Path)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("outside", type=Path)
+    args = parser.parse_args()
+    assert args.app == Path("/srv/virabot-ci-app")
+    assert args.source == Path("/srv/virabot-ci-src")
+    assert args.outside == Path("/srv/virabot-ci-outside")
+    check_sandbox(args.app, args.outside)
+    prepare_schema(args.app, args.source)
+    config_before = (args.app / "config.php").read_bytes()
+    test_calls = []
+
+    def run_with_stub(app, script, args=(), marker=None, timeout=180):
+        if script.name == "ensure_webhook_secret.php":
+            assert marker == b"VIRABOT_WEBHOOK_OK"
+            test_calls.append("webhook-stub")
+            return b"VIRABOT_WEBHOOK_OK"
+        assert script.name == "table.php"
+        result = worker.run_php(app, script, args=args, marker=marker, timeout=timeout)
+        test_calls.append("real-migration")
+        return result
+
+    def package_get(work, installed, expected):
+        assert installed == "5.9.3" and expected == "5.9.4"
+        return args.source
+
+    job_id = "e" * 32
+    enqueue(args.app, "5.9.4", job_id)
+    result = worker.process(args.app, package_get=package_get, php_run=run_with_stub)
+    status = json.loads((args.app / "storage/update-status.json").read_text())
+    if result != 0:
+        raise AssertionError("real MariaDB migration/dump failed: " + str(status))
+    assert status["state"] == "applied" and test_calls == ["real-migration", "webhook-stub"]
+    assert (args.app / "VERSION").read_text().strip() == "5.9.4"
+    assert (args.app / "config.php").read_bytes() == config_before
+    db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
+    dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"
+    with gzip.open(dump, "rb") as f:
+        content = f.read()
+    assert b"card_number" in content and b"00012345" in content and b"ci-fixture" in content
+    print("Real MariaDB schema migration and mandatory mysqldump succeeded; fabricated row preserved and present in backup.")
+
+    # A second strict migration with webhook failure tests code rollback after
+    # actual MariaDB work, while preserving DB (never automatically restored).
+    with tempfile.TemporaryDirectory(prefix="virabot-ci-next-") as directory:
+        pkg = Path(directory) / "release"
+        shutil.copytree(args.source, pkg)
+        (pkg / "VERSION").write_text("5.9.5\n")
+        (pkg / "patch/VERSION").write_text("5.9.5\n")
+        index_before = (args.app / "index.php").read_bytes()
+        with (pkg / "patch/index.php").open("a") as f:
+            f.write("\n// CI future fixture\n")
+        def fail_webhook(app, script, args=(), marker=None, timeout=180):
+            if script.name == "ensure_webhook_secret.php":
+                raise worker.UpdateError("webhook")
+            return worker.run_php(app, script, args=args, marker=marker, timeout=timeout)
+        enqueue(args.app, "5.9.5", "f"*32)
+        result = worker.process(args.app, package_get=lambda *_:pkg, php_run=fail_webhook)
+        status = json.loads((args.app / "storage/update-status.json").read_text())
+        assert result == 1 and status["state"] == "failed" and status["rolled_back"] is True, status
+        assert (args.app / "VERSION").read_text().strip() == "5.9.4"
+        assert (args.app / "index.php").read_bytes() == index_before
+        assert (args.app / "config.php").read_bytes() == config_before
+        db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
+    print("Real DB second migration and backup + simulated webhook failure: code-only rollback verified.")
+
+
+if __name__ == "__main__":
+    main()
