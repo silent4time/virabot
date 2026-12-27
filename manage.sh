@@ -613,7 +613,7 @@ do_install() {
   apt-get update -y >/dev/null 2>&1 || warn "apt-get update had an error, continuing..."
   # Apache + mod_php (same stack as other bots on this server — no Nginx)
   apt-get install -y apache2 mariadb-server php libapache2-mod-php php-mysql php-curl \
-    php-mbstring php-gd php-xml php-zip unzip git curl openssl dnsutils >/dev/null
+    php-mbstring php-gd php-xml php-zip unzip git curl openssl dnsutils python3 >/dev/null
   # Install pdo_mysql for every installed PHP version (CLI vs Apache can differ, e.g. 8.2 vs 8.4)
   for ver in $(ls /etc/php 2>/dev/null || true); do
     apt-get install -y "php${ver}-mysql" >/dev/null 2>&1 || true
@@ -793,6 +793,9 @@ EOF
     chmod o+x "$(dirname "$INSTALL_DIR")" 2>/dev/null || true
   fi
   chown -R www-data:www-data "$INSTALL_DIR" 2>/dev/null || true
+
+  # Root installs only the scheduler; the application updater runs unprivileged.
+  auto_update_setup --register "$INSTALL_DIR" || warn "Automatic update setup failed; run sudo virabot update-bootstrap once."
 
   # پاک‌سازی مسیر قدیمی پیش‌فرض (اگر نصب جدید جای دیگری است)
   cleanup_stale_install_dirs "$INSTALL_DIR"
@@ -1175,51 +1178,6 @@ register_webhooks() {
 
 # ===========================================================================
 #  ۲) آپدیت
-# ===========================================================================
-# Refresh the management script's own source tree (manage.sh, install.sh,
-# VERSION, patch/, base/ ...) from the update package, so "Script version"
-# and the `virabot` command follow the installed bot version.
-# The new tree is staged next to the old one and swapped in with mv; the
-# running bash keeps reading the old (unlinked) manage.sh, so this is safe.
-sync_script_source() {
-  local pkg="$1"
-  local src="/opt/${PROJECT_NAME}-src"
-  if [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/manage.sh" && -d "${SCRIPT_DIR}/patch" ]]; then
-    src="$SCRIPT_DIR"
-  fi
-  [[ -d "$pkg" && -f "$pkg/manage.sh" && -f "$pkg/patch/botapi.php" ]] || { warn "Script source not refreshed (package incomplete)."; return 0; }
-  grep -q 'PROJECT_NAME="virabot"' "$pkg/manage.sh" || { warn "Script source not refreshed (not a Virabot package)."; return 0; }
-  bash -n "$pkg/manage.sh" 2>/dev/null || { warn "Script source not refreshed (new manage.sh has syntax errors)."; return 0; }
-  if [[ -d "$src/.git" ]]; then
-    warn "Script source $src is a git checkout; run 'git -C $src pull' to refresh it."
-    return 0
-  fi
-  local parent stage old
-  parent="$(dirname "$src")"
-  mkdir -p "$parent"
-  stage="$(mktemp -d "${parent}/.${PROJECT_NAME}-src.new.XXXXXX")" || { warn "Script source not refreshed (mktemp failed)."; return 0; }
-  if ! cp -a "$pkg"/. "$stage/"; then
-    rm -rf "$stage"; warn "Script source not refreshed (copy failed)."; return 0
-  fi
-  rm -rf "$stage/.git" "$stage/update-server"
-  chmod 755 "$stage"
-  chmod +x "$stage/manage.sh" "$stage/install.sh" 2>/dev/null || true
-  old="${parent}/.${PROJECT_NAME}-src.old.$$"
-  if [[ -e "$src" ]]; then
-    mv "$src" "$old" || { rm -rf "$stage"; warn "Script source not refreshed (rename failed)."; return 0; }
-  fi
-  if mv "$stage" "$src"; then
-    rm -rf "$old"
-  else
-    [[ -e "$old" ]] && mv "$old" "$src"
-    rm -rf "$stage"; warn "Script source not refreshed (swap failed)."; return 0
-  fi
-  ln -sf "$src/manage.sh" "/usr/local/bin/${PROJECT_NAME}" 2>/dev/null || true
-  SCRIPT_DIR="$src"
-  cd "$src" 2>/dev/null || true
-  ok "Management script updated: v$(version_of "$src") ($src)"
-}
-
 # Reject any queued action other than the fixed apply_release verb.
 # The value is never passed to a shell.
 update_job_action_ok() {
@@ -1227,19 +1185,6 @@ update_job_action_ok() {
   [[ -f "$f" ]] || return 1
   action="$(sed -n 's/.*"action"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -1)"
   [[ "$action" == "apply_release" ]]
-}
-
-update_fail_cleanup() {
-  local rc=$?
-  if [[ -n "${VB_UPDATE_BAK:-}" && -d "${INSTALL_DIR:-}" ]]; then
-    if update_rollback_code "$VB_UPDATE_BAK" "$INSTALL_DIR"; then
-      php "${INSTALL_DIR}/update_channel.php" mark-job failed-rolled >/dev/null 2>&1 || true
-    elif [[ -f "${INSTALL_DIR:-}/update_channel.php" ]]; then
-      php "${INSTALL_DIR}/update_channel.php" mark-job failed >/dev/null 2>&1 || true
-    fi
-  fi
-  trap - ERR
-  exit "$rc"
 }
 
 update_rollback_code() {
@@ -1264,55 +1209,6 @@ update_rollback_code() {
       rm -f "${dest}/${rel}"
     done < "${bak}/newfiles.txt"
   fi
-}
-
-load_install_env_for_dir() {
-  local want="$1" f d
-  shopt -s nullglob
-  for f in "${INSTANCES_DIR}"/*.env "${STATE_DIR}/install.env"; do
-    [[ -f "$f" ]] || continue
-    d="$(grep -E '^INSTALL_DIR=' "$f" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
-    if [[ "$d" == "$want" ]]; then
-      # shellcheck disable=SC1090
-      source "$f"
-      STATE_FILE="$f"
-      VB_STATE_LOADED=1
-      return 0
-    fi
-  done
-  return 1
-}
-
-channel_php() {
-  local install="$1"
-  if [[ -f "${install}/update_channel.php" ]]; then
-    echo "${install}/update_channel.php"
-    return 0
-  fi
-  if [[ -n "${SCRIPT_DIR:-}" && -f "${SCRIPT_DIR}/patch/update_channel.php" ]]; then
-    echo "${SCRIPT_DIR}/patch/update_channel.php"
-    return 0
-  fi
-  return 1
-}
-
-backup_database_for_update() {
-  local install="$1" bak="$2" phpbin cnf dbname
-  [[ -f "${install}/update_channel.php" && -f "${install}/config.php" ]] || return 0
-  cnf="${bak}/client.cnf"
-  if ! php "${install}/update_channel.php" write-db-cnf "$cnf" >/dev/null 2>&1; then
-    warn "Database dump skipped."
-    rm -f "$cnf"
-    return 0
-  fi
-  chmod 600 "$cnf" 2>/dev/null || true
-  dbname="$(tr -d '[:space:]' < "${bak}/dbname.txt" 2>/dev/null || true)"
-  if [[ "$dbname" =~ ^[A-Za-z0-9_]+$ ]] && command -v mysqldump >/dev/null 2>&1; then
-    mysqldump --defaults-extra-file="$cnf" --single-transaction --quick --no-tablespaces "$dbname" 2>"${bak}/dump.err" | gzip > "${bak}/db.sql.gz" \
-      || warn "Database dump failed. Code backup is still in ${bak}."
-    chmod 600 "${bak}/db.sql.gz" "${bak}/dump.err" 2>/dev/null || true
-  fi
-  rm -f "$cnf" "${bak}/dbname.txt"
 }
 
 update_selftest() {
@@ -1343,442 +1239,37 @@ update_selftest() {
   return 0
 }
 
+auto_update_setup() {
+  local helper="${SCRIPT_DIR}/tools/auto_update_install.py"
+  if [[ ! -f "$helper" ]]; then
+    err "The trusted auto-updater is missing from the management source."
+    return 1
+  fi
+  /usr/bin/python3 "$helper" --source "$SCRIPT_DIR" "$@"
+}
+
+do_update_bootstrap() {
+  auto_update_setup --all
+}
+
 do_update() {
-  set -e
-  local prepared_mode=0 prepared_dir=""
-  VB_STATE_LOADED=0
+  # Compatibility with an old 5.9.3 updater re-executing the verified new
+  # management script. Never trust its web-writable cache/package as a source:
+  # the unprivileged worker fetches the official release again independently.
   if [[ "${1:-}" == "--prepared" ]]; then
-    prepared_mode=1
     INSTALL_DIR="${2:-}"
-    prepared_dir="${3:-}"
-    case "$prepared_dir" in
-      /tmp/virabot-upd.*/*) err "Refusing a prepared package with an extra path."; return 1 ;;
-      /tmp/virabot-upd.*) ;;
-      *) err "Refusing a prepared package outside the worker temp directory."; return 1 ;;
-    esac
-    if [[ ! -d "$INSTALL_DIR" || ! -f "$prepared_dir/tree/patch/botapi.php" ]]; then
-      err "Prepared update package is incomplete."
-      return 1
-    fi
-    load_install_env_for_dir "$INSTALL_DIR" || warn "Instance env was not loaded; state file will not be rewritten."
-  fi
-  echo ""
-  if [[ "$prepared_mode" -eq 0 ]]; then
-  if has_legacy; then
-    info "Old install found — moving it to Virabot first."
-    do_migrate
-    if has_legacy; then
-      err "Move did not finish; update cancelled."
-      return 1
-    fi
-  fi
-  if ! select_instance "update"; then return 1; fi
-  apply_instance_identity
-  VB_STATE_LOADED=1
-  fi
-  echo -e "${BOLD}=== Update Virabot (latest) ===${NC}"
-  echo ""
-  if [[ "$prepared_mode" -eq 0 ]]; then
+  else
+    if ! select_instance "update"; then return 1; fi
     load_state
   fi
-
-  if [[ -z "${INSTALL_DIR:-}" || ! -d "${INSTALL_DIR:-}" ]]; then
-    err "No active install found. Run Install first."
-    return 1
-  fi
-  [[ -n "${INSTANCE_ID:-}" ]] || INSTANCE_ID="$(basename "$INSTALL_DIR")"
-
-  local current newv
-  current="$(version_of "$INSTALL_DIR")"
-  info "Current version on server: v${current}"
-
-  # بک‌آپ فایل‌های حیاتی (بیرون از /home تا پوشه‌ها شلوغ نشود)
-  local bak="${BACKUP_ROOT}/${INSTANCE_ID}-update-$(date +%Y%m%d-%H%M%S)"
-  info "Creating backup..."
-  mkdir -p "$bak"
-  chmod 700 "$BACKUP_ROOT" "$bak"
-  for f in config.php botapi.php function.php index.php admin.php keyboard.php table.php VERSION; do
-    [[ -f "${INSTALL_DIR}/${f}" ]] && cp -a "${INSTALL_DIR}/${f}" "${bak}/" || true
-  done
-  tar -C "$INSTALL_DIR" --exclude='./storage' --exclude='./error_log' --exclude='./update-server' -cf "${bak}/code.tar" . \
-    || warn "Full code archive failed; file copies above are still kept."
-  backup_database_for_update "$INSTALL_DIR" "$bak" || true
-  ok "Backup: $bak"
-  VB_UPDATE_BAK="$bak"
-  if [[ -d "$INSTALL_DIR" ]]; then
-    (cd "$INSTALL_DIR" && find . -type f ! -path './storage/*' ! -path './error_log' | sed 's#^\./##' | sort) > "${bak}/before.list" || true
-  fi
-  trap update_fail_cleanup ERR
-
-  local tmp src_patch="" phpbin=""
-  tmp="$(mktemp -d)"
-  phpbin="$(channel_php "$INSTALL_DIR" || true)"
-
-  if [[ "$prepared_mode" -eq 1 ]]; then
-    src_patch="${prepared_dir}/tree/patch"
-    [[ -f "${prepared_dir}/tree/VERSION" ]] && cp -f "${prepared_dir}/tree/VERSION" "$tmp/VERSION" || true
-  fi
-
-  # اولویت ۱: آخرین zip داخل ZIP_DROP_DIR (مثلاً /home/virabot-latest.zip)
-  # بستهٔ محلی فقط وقتی صفِ کارگر در کار نیست. استخراج ناامن رد می‌شود.
-  local latest_zip=""
-  if [[ -d "${ZIP_DROP_DIR}" ]]; then
-    latest_zip="$(ls -1t "${ZIP_DROP_DIR}"/${PROJECT_NAME}*.zip 2>/dev/null | head -1 || true)"
-  fi
-
-  if [[ "$prepared_mode" -eq 0 && -n "$latest_zip" && -f "$latest_zip" ]]; then
-    info "Found local zip: $latest_zip"
-    info "Extracting and using as update source..."
-    mkdir -p "$tmp/zipout"
-    if [[ -n "$phpbin" ]]; then
-      sumf="${latest_zip}.sha256"
-      [[ -f "$sumf" ]] || sumf="$(dirname "$latest_zip")/virabot-update.zip.sha256"
-      if [[ ! -f "$sumf" ]]; then
-        warn "Checksum file is missing; local zip was not used."
-      elif php "$phpbin" extract-zip "$latest_zip" "$tmp/zipout" "$sumf"; then
-        if [[ -d "$tmp/zipout/tree/patch" ]]; then
-          src_patch="$tmp/zipout/tree/patch"
-          [[ -f "$tmp/zipout/tree/VERSION" ]] && cp -f "$tmp/zipout/tree/VERSION" "$tmp/VERSION" || true
-        fi
-      else
-        warn "Local zip was rejected."
-      fi
-    elif command -v unzip >/dev/null 2>&1; then
-      unzip -qo "$latest_zip" -d "$tmp/zipout"
-    else
-      apt-get install -y unzip >/dev/null 2>&1 || true
-      unzip -qo "$latest_zip" -d "$tmp/zipout"
-    fi
-    # پیدا کردن پوشه‌ای که patch/ یا manage.sh دارد
-    if [[ -d "$tmp/zipout/patch" ]]; then
-      src_patch="$tmp/zipout/patch"
-      [[ -f "$tmp/zipout/VERSION" ]] && cp -f "$tmp/zipout/VERSION" "$tmp/VERSION" || true
-    else
-      local found
-      found="$(find "$tmp/zipout" -type d -name patch 2>/dev/null | head -1 || true)"
-      if [[ -n "$found" ]]; then
-        src_patch="$found"
-        [[ -f "$(dirname "$found")/VERSION" ]] && cp -f "$(dirname "$found")/VERSION" "$tmp/VERSION" || true
-      fi
-    fi
-  fi
-
-  # اولویت ۲: انتشار پایدار عمومی، بدون توکن. اسکریپت تازه هم می‌تواند برای نصب قدیمی دانلود کند.
-  if [[ "$prepared_mode" -eq 0 && -z "$src_patch" && -n "$phpbin" && -d "$INSTALL_DIR" ]]; then
-    info "Fetching the public GitHub release (no token)..."
-    mkdir -p "$tmp/channel"
-    if php "$phpbin" fetch-into "$tmp/channel" "$INSTALL_DIR"; then
-      if [[ -d "$tmp/channel/tree/patch" ]]; then
-        src_patch="$tmp/channel/tree/patch"
-        [[ -f "$tmp/channel/tree/VERSION" ]] && cp -f "$tmp/channel/tree/VERSION" "$tmp/VERSION" || true
-        ok "Package received from the public GitHub release."
-      fi
-    else
-      warn "Public release was not downloaded. A verified local package can still be applied."
-    fi
-  fi
-  # درخت سورسی که install.sh همین الان از بستهٔ بررسی‌شده باز کرده، اگر از نصب فعلی جدیدتر است.
-  if [[ "$prepared_mode" -eq 0 && -z "$src_patch" && -f "${SCRIPT_DIR}/patch/botapi.php" && -f "${SCRIPT_DIR}/VERSION" && "${SCRIPT_DIR}" != "$INSTALL_DIR" ]]; then
-    local srcv
-    srcv="$(version_of "$SCRIPT_DIR")"
-    if [[ "$srcv" != "unknown" && "$srcv" != "$current" ]] && [[ "$(printf '%s\n%s\n' "$current" "$srcv" | sort -V | tail -1)" == "$srcv" ]]; then
-      src_patch="${SCRIPT_DIR}/patch"
-      cp -f "${SCRIPT_DIR}/VERSION" "$tmp/VERSION" || true
-      info "Using the verified source tree ${SCRIPT_DIR} (v${srcv})."
-    fi
-  fi
-
-  if [[ -z "$src_patch" || ! -d "$src_patch" ]]; then
-    err "patch/ folder not found in update source."
-    err "Put virabot-update.zip and virabot-update.zip.sha256 in ${ZIP_DROP_DIR}/ or let the public release download succeed."
-    if [[ "$prepared_mode" -eq 1 && -f "${INSTALL_DIR}/update_channel.php" ]]; then
-      php "${INSTALL_DIR}/update_channel.php" mark-job failed || true
-    fi
-    [[ "$prepared_mode" -eq 1 ]] || rm -rf "$tmp"
-    trap - ERR
-    return 1
-  fi
-  rm -rf "$(dirname "$src_patch")/update-server"
-
-  # v5.7.1: an older installed/cached manage.sh does not know newer files
-  # (e.g. panel_sync.php in 5.7.0 never got copied). If the update source has
-  # a different manage.sh, restart the update with it (once).
-  local src_root_ms
-  src_root_ms="$(dirname "$src_patch")/manage.sh"
-  if [[ "${VB_UPDATE_REEXEC:-}" != "1" && -f "$src_root_ms" ]] && bash -n "$src_root_ms" 2>/dev/null \
-     && ! cmp -s "$src_root_ms" "${SCRIPT_DIR}/manage.sh"; then
-    local cache_src="/opt/${PROJECT_NAME}-src"
-    if [[ -d "$cache_src" && "$(dirname "$src_patch")" != "$cache_src" ]]; then
-      cp -a "$(dirname "$src_patch")"/. "$cache_src"/ 2>/dev/null || true
-    fi
-    local new_ms="/tmp/${PROJECT_NAME}-manage-update.sh"
-    cp -f "$src_root_ms" "$new_ms" && chmod +x "$new_ms"
-    info "Newer manage.sh found in update source; restarting update with it..."
-    export VB_UPDATE_REEXEC=1
-    if [[ "$prepared_mode" -eq 1 ]]; then
-      exec bash "$new_ms" update --prepared "$INSTALL_DIR" "$prepared_dir"
-    fi
-    rm -rf "$tmp"
-    exec bash "$new_ms" update
-  fi
-  rm -rf "${INSTALL_DIR}/update-server"
-
-  info "Applying patch files..."
-  for f in "${PATCH_FILES[@]}"; do
-    if [[ -f "${src_patch}/${f}" ]]; then
-      cp -f "${src_patch}/${f}" "${INSTALL_DIR}/${f}"
-      ok "  $f"
-    else
-      warn "  missing: $f"
-    fi
-  done
-  # Any other top-level patch/*.php (future new files) - never config/templates/snippets
-  for pf in "${src_patch}"/*.php; do
-    [[ -f "$pf" ]] || continue
-    f="$(basename "$pf")"
-    case "$f" in config.php|config.template.php|admin_connectix_snippet.php|lang-fa.php) continue ;; esac
-    if ! cmp -s "$pf" "${INSTALL_DIR}/${f}"; then
-      cp -f "$pf" "${INSTALL_DIR}/${f}"
-      ok "  $f (extra)"
-    fi
-  done
-  # Libraries the bot loads that live only in base/ (panel drivers, helpers).
-  # An update used to copy patch/ only, so changes to these never reached
-  # existing servers. config.php is never touched.
-  base_src="$(dirname "$src_patch")/base"
-  if [[ -d "$base_src" ]]; then
-    for f in Marzban.php Rebecca.php marzneshin.php x-ui_single.php alireza_single.php s_ui.php hiddify.php WGDashboard.php mikrotik.php ibsng.php mirza_agent.php jdf.php request.php; do
-      if [[ -f "${src_patch}/${f}" ]]; then
-        continue
-      elif [[ -f "${base_src}/${f}" ]]; then
-        cp -f "${base_src}/${f}" "${INSTALL_DIR}/${f}"
-        ok "  $f (base)"
-      else
-        warn "  missing: $f"
-      fi
-    done
-    if [[ -d "${base_src}/ibsng" ]]; then
-      mkdir -p "${INSTALL_DIR}/ibsng"
-      cp -a "${base_src}/ibsng/." "${INSTALL_DIR}/ibsng/"
-      ok "  ibsng/ (base)"
-    fi
-    # base cron jobs first; patch/cronbot below overrides them
-    if [[ -d "${base_src}/cronbot" ]]; then
-      mkdir -p "${INSTALL_DIR}/cronbot"
-      cp -f "${base_src}/cronbot/"*.php "${INSTALL_DIR}/cronbot/" 2>/dev/null || true
-      ok "  cronbot/ (base)"
-    fi
-  else
-    warn "  base/ not found in update package; base libraries not updated"
-  fi
-  # cronbot (backup etc.)
-  if [[ -d "${src_patch}/cronbot" ]]; then
-    mkdir -p "${INSTALL_DIR}/cronbot"
-    cp -f "${src_patch}/cronbot/"*.php "${INSTALL_DIR}/cronbot/" 2>/dev/null || true
-    ok "  cronbot/"
-  fi
-  # Persian language file (about / report texts)
-  if [[ -f "${src_patch}/lang-fa.php" && -d "${INSTALL_DIR}/lang" ]]; then
-    if php -l "${src_patch}/lang-fa.php" >/dev/null 2>&1; then
-      cp -f "${src_patch}/lang-fa.php" "${INSTALL_DIR}/lang/fa.php"
-      ok "  lang/fa.php"
-    else
-      warn "  lang-fa.php has a syntax error; skipped"
-    fi
-  fi
-
-  if [[ -f "$tmp/VERSION" ]]; then
-    cp -f "$tmp/VERSION" "${INSTALL_DIR}/VERSION"
-  elif [[ -f "$(dirname "$src_patch")/VERSION" ]]; then
-    cp -f "$(dirname "$src_patch")/VERSION" "${INSTALL_DIR}/VERSION"
-  fi
-  echo "$PROJECT_NAME" > "${INSTALL_DIR}/PROJECT_NAME"
-
-  pkg="$(dirname "$src_patch")"
-  # Visual package: web panel, mini app and theme travel with every update.
-  panel_src=""
-  for cand in "$pkg/panel" "$pkg/base/panel"; do
-    if [[ -f "$cand/login.php" ]]; then panel_src="$cand"; break; fi
-  done
-  if [[ -n "$panel_src" ]]; then
-    mkdir -p "${INSTALL_DIR}/panel"
-    # Full web panel first (pages like product.php), then the overlay on top.
-    if [[ -f "$pkg/base/panel/index.php" ]]; then
-      cp -a "$pkg/base/panel/." "${INSTALL_DIR}/panel/"
-    fi
-    cp -a "$panel_src/." "${INSTALL_DIR}/panel/"
-    ok "  web panel design"
-  else
-    warn "  web panel design missing from update package"
-  fi
-  app_src=""
-  for cand in "$pkg/base/app" "$pkg/app"; do
-    if [[ -f "$cand/index.php" || -f "$cand/virabot.css" ]]; then app_src="$cand"; break; fi
-  done
-  if [[ -n "$app_src" ]]; then
-    mkdir -p "${INSTALL_DIR}/app"
-    if [[ -d "$app_src/assets" ]]; then
-      rm -rf "${INSTALL_DIR}/app/assets"
-      cp -a "$app_src/." "${INSTALL_DIR}/app/"
-      ok "  mini app (pages, assets, version)"
-    else
-      [[ -f "$app_src/virabot.css" ]] && cp -f "$app_src/virabot.css" "${INSTALL_DIR}/app/virabot.css"
-      [[ -f "$app_src/index.php" ]] && cp -f "$app_src/index.php" "${INSTALL_DIR}/app/index.php"
-      ok "  mini app theme"
-    fi
-  else
-    warn "  mini app theme missing from update package"
-  fi
-  api_src=""
-  for cand in "$pkg/base/api" "$pkg/api"; do
-    if [[ -f "$cand/miniapp.php" ]]; then api_src="$cand"; break; fi
-  done
-  if [[ -n "$api_src" && -d "${INSTALL_DIR}/api" ]]; then
-    cp -f "$api_src/miniapp.php" "${INSTALL_DIR}/api/miniapp.php"
-    [[ -f "$api_src/panels.php" ]] && cp -f "$api_src/panels.php" "${INSTALL_DIR}/api/panels.php"
-    # other API endpoints (token check hardening); hash.txt is never overwritten
-    for apif in category.php discount.php invoice.php log.php payment.php product.php settings.php statbot.php users.php; do
-      [[ -f "$api_src/$apif" ]] && cp -f "$api_src/$apif" "${INSTALL_DIR}/api/$apif"
-    done
-    ok "  mini app API"
-  fi
-  if [[ -f "$pkg/theme/virabot.css" ]]; then
-    mkdir -p "${INSTALL_DIR}/theme"
-    cp -f "$pkg/theme/virabot.css" "${INSTALL_DIR}/theme/virabot.css"
-  fi
-
-  chown -R www-data:www-data "$INSTALL_DIR" 2>/dev/null || true
-
-  # Ensure license_client present + seed key from config into PaySetting
-  if [[ -f "${INSTALL_DIR}/license_client.php" ]]; then
-    ok "  license_client.php"
-  else
-    warn "  license_client.php missing after update"
-  fi
-  (cd "$INSTALL_DIR" && php -r '
-require "config.php";
-if (!isset($pdo)) exit(0);
-$key = isset($LICENSE_KEY) ? trim((string)$LICENSE_KEY) : "";
-if ($key === "" || strpos($key, "{{") !== false) exit(0);
-try {
-  $st = $pdo->prepare("SELECT ValuePay FROM PaySetting WHERE NamePay=?");
-  $st->execute(["mv_license_key"]);
-  $row = $st->fetch(PDO::FETCH_ASSOC);
-  if (!$row || trim((string)($row["ValuePay"] ?? "")) === "") {
-    $pdo->prepare("INSERT INTO PaySetting (NamePay, ValuePay) VALUES (?, ?) ON DUPLICATE KEY UPDATE ValuePay=VALUES(ValuePay)")->execute(["mv_license_key", $key]);
-    echo "license key seeded to DB\n";
-  }
-} catch (Throwable $e) {}
-') 2>/dev/null || true
-
-  info "Syncing database tables (no data loss)..."
-  (cd "$INSTALL_DIR" && timeout 60 php table.php) 2>/dev/null || true
-
-  # 5.5.0: webhook auth is fail-closed; make sure a secret exists (old installs) and
-  # re-register webhooks once so Telegram sends it in the header.
-  if [[ -f "${INSTALL_DIR}/ensure_webhook_secret.php" ]]; then
-    info "Checking webhook secret..."
-    (cd "$INSTALL_DIR" && timeout 60 php ensure_webhook_secret.php --reregister) || warn "webhook secret check failed"
-    local newsec
-    newsec="$(grep -oE "WEBHOOK_SECRET_TOKEN *= *'[^']+'" "${INSTALL_DIR}/config.php" | sed -E "s/.*'([^']+)'/\1/" | head -1)"
-    if [[ -n "$newsec" && -f "${STATE_DIR}/tunnel.env" ]]; then
-      sed -i "s|^WEBHOOK_SECRET=.*|WEBHOOK_SECRET=\"${newsec}\"|" "${STATE_DIR}/tunnel.env" || true
-    fi
-  fi
-
-  if [[ -f "${INSTALL_DIR}/apply_eylan_panels.php" ]]; then
-    info "Applying Eylan panel hooks..."
-    (cd "$INSTALL_DIR" && timeout 30 php apply_eylan_panels.php) 2>/dev/null || warn "apply_eylan_panels skipped"
-  fi
-  if [[ -f "${INSTALL_DIR}/apply_connectix_panels.php" ]]; then
-    info "Applying Connectix panel hooks..."
-    (cd "$INSTALL_DIR" && timeout 30 php apply_connectix_panels.php) 2>/dev/null || warn "apply_connectix_panels skipped"
-  fi
-  if [[ -f "${INSTALL_DIR}/apply_fixes.php" ]]; then
-    info "Applying bug fixes..."
-    (cd "$INSTALL_DIR" && timeout 30 php apply_fixes.php) 2>/dev/null || warn "apply_fixes skipped"
-  fi
-
-  # Branding (about / report texts)
-  if [[ -f "${INSTALL_DIR}/apply_branding.php" && -f "${INSTALL_DIR}/lang/fa.php" ]]; then
-    info "Applying branding..."
-    (cd "$INSTALL_DIR" && timeout 15 php apply_branding.php) || warn "branding skipped"
-  fi
-
-  newv="$(version_of "$INSTALL_DIR")"
-  if [[ "${VB_STATE_LOADED:-0}" == "1" ]]; then
-    save_state
-  fi
-  sync_script_source "$pkg"
-  if [[ "$prepared_mode" -eq 1 ]]; then
-    if [[ -f "${INSTALL_DIR}/update_channel.php" ]]; then
-      php "${INSTALL_DIR}/update_channel.php" mark-job applied || {
-        err "Installed files were copied but the result was not accepted."
-        return 1
-      }
-    fi
-  fi
-  [[ "$prepared_mode" -eq 1 ]] || rm -rf "$tmp"
-  cleanup_stale_install_dirs "$INSTALL_DIR"
-  trap - ERR
-  ok "Update done: v${current} -> v${newv}"
-  info "If needed, re-register webhooks from the Reset menu."
-  info "Database backup (if created) stays in ${bak}. Code rollback archive: ${bak}/code.tar"
+  [[ -n "${INSTALL_DIR:-}" ]] || { err "No active installation."; return 1; }
+  auto_update_setup --manual "$INSTALL_DIR"
 }
 
 do_update_worker() {
-  local lock="${STATE_DIR}/update-worker.lock"
-  mkdir -p "$STATE_DIR"
-  exec 9>"$lock"
-  if ! flock -n 9; then
-    info "Update worker is already running."
-    return 0
-  fi
-  local f dir rc pkg
-  shopt -s nullglob
-  local files=("${INSTANCES_DIR}"/*.env)
-  [[ -f "${STATE_DIR}/install.env" ]] && files+=("${STATE_DIR}/install.env")
-  if [[ ${#files[@]} -eq 0 ]]; then
-    info "No registered install. The worker did nothing."
-    return 0
-  fi
-  for f in "${files[@]}"; do
-    [[ -f "$f" ]] || continue
-    dir="$(grep -E '^INSTALL_DIR=' "$f" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
-    case "$dir" in
-      ""|*..*|*' '*|*';'*|*'${'*|*'`'*) warn "Skipping an unsafe install path."; continue ;;
-    esac
-    [[ -d "$dir" && -f "$dir/update_channel.php" && -f "$dir/config.php" ]] || continue
-    pkg="$(mktemp -d /tmp/virabot-upd.XXXXXX)"
-    set +e
-    php "$dir/update_channel.php" fetch-job --dest "$pkg"
-    rc=$?
-    set -e
-    if [[ "$rc" -eq 2 ]]; then
-      rm -rf "$pkg"
-      continue
-    fi
-    if [[ "$rc" -ne 0 ]]; then
-      rm -rf "$pkg"
-      warn "Update job failed before install: $dir"
-      continue
-    fi
-    if [[ ! -f "$pkg/tree/patch/botapi.php" ]]; then
-      php "$dir/update_channel.php" mark-job failed || true
-      rm -rf "$pkg"
-      continue
-    fi
-    set +e
-    do_update --prepared "$dir" "$pkg"
-    rc=$?
-    set -e
-    trap - ERR
-    if [[ "$rc" -ne 0 ]]; then
-      warn "Install failed for ${dir}. Code archive, when created, is under ${BACKUP_ROOT}."
-    fi
-    rm -rf "$pkg"
-  done
-  return 0
+  # Root's role is only to start fixed, root-owned systemd units; all PHP and
+  # application file changes run inside those units as www-data.
+  auto_update_setup --start
 }
 
 
@@ -1902,6 +1393,7 @@ do_remove() {
   apache2ctl configtest >/dev/null 2>&1 && systemctl reload apache2 2>/dev/null || true
 
   if [[ -n "${INSTALL_DIR:-}" && -d "${INSTALL_DIR}" ]]; then
+    auto_update_setup --unregister "$INSTALL_DIR" || warn "Automatic update timer cleanup failed."
     rm -rf "${INSTALL_DIR}"
     ok "Install folder removed."
   fi
@@ -2143,7 +1635,8 @@ do_help() {
   echo "    reset     — Webhooks / tunnel / domain tools"
   echo "    renew     — Renew SSL certificate"
   echo "    status    — System status"
-  echo "    update-worker — Apply a queued update"
+  echo "    update-worker — Start the unprivileged queued updater"
+  echo "    update-bootstrap — Enable automatic updates once for registered installs"
   echo "    nvpanel-setup — Enter a ViraNet token on this terminal"
   echo "    nvpanel-ovpn-import — Import ViraNet OpenVPN templates (passphrase on this terminal)"
   echo "    help      — This screen"
@@ -2207,7 +1700,10 @@ do_status() {
   echo "  Project:         $PROJECT_NAME"
   echo "  Script version:  v$(version_of "$SCRIPT_DIR")"
   if [[ -f "$STATE_FILE" ]]; then
-    echo "  Installed ver:   v${INSTALLED_VERSION:-?}"
+    local app_version=""
+    app_version="$(runuser -u www-data -- cat "${INSTALL_DIR:-$DEFAULT_INSTALL_DIR}/VERSION" 2>/dev/null || true)"
+    [[ "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || app_version="unknown"
+    echo "  Installed ver:   v$app_version"
     echo "  Path:            ${INSTALL_DIR:-?}"
     echo "  Domain:          ${DOMAIN:-?}"
     echo "  Telegram:        ${ENABLE_TELEGRAM:-?}"
@@ -2431,6 +1927,7 @@ migrate_one() (
   echo "$PROJECT_NAME" > "${new_dir}/PROJECT_NAME"
   chown -R www-data:www-data "$new_dir" 2>/dev/null || true
   save_state
+  auto_update_setup --register "$new_dir" || warn "Automatic update setup failed; run sudo virabot update-bootstrap once."
   for f in "${files[@]}"; do rm -f "$f"; done
   if [[ "$new_dir" != "$old_dir" ]]; then
     mv "$old_dir" "${bdir}/old-install"
@@ -2490,7 +1987,11 @@ main() {
   fi
   need_root
   _bootstrap_source
-  _reexec_if_piped "$@"
+  # Direct commands, including the one-time bootstrap, are non-interactive.
+  # Re-execution for terminal input is only needed for the menu.
+  if [[ $# -eq 0 ]]; then
+    _reexec_if_piped "$@"
+  fi
 
   # Direct arguments (non-interactive flags still work after re-exec)
   case "${1:-}" in
@@ -2504,6 +2005,7 @@ main() {
       exit $?
       ;;
     update-worker) do_update_worker; exit $? ;;
+    update-bootstrap) do_update_bootstrap; exit $? ;;
     nvpanel-setup) do_nvpanel_setup; exit $? ;;
     nvpanel-ovpn-import) do_nvpanel_ovpn_import; exit $? ;;
     migrate) do_migrate "${2:-}"; exit 0 ;;

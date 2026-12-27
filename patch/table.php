@@ -1,8 +1,21 @@
 <?php
+// CLI schema maintenance is not an inbound Telegram/Bale update. In a
+// Bale-only installation the default Telegram transport may be disabled.
+if (PHP_SAPI === 'cli' && !defined('VIRABOT_SCHEMA_MIGRATION')) {
+    define('VIRABOT_SCHEMA_MIGRATION', true);
+}
 require_once 'function.php';
 require_once 'config.php';
 require_once 'botapi.php';
 global $pdo;
+// In normal/manual legacy mode the historical error handling is unchanged.
+$vbStrictMigration = PHP_SAPI === 'cli' && getenv('VIRABOT_AUTO_UPDATE') === '1';
+if ($vbStrictMigration) {
+    if (!($pdo instanceof PDO)) {
+        throw new RuntimeException('Database unavailable');
+    }
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+}
 //-----------------------------------------------------------------
 try {
 
@@ -82,7 +95,7 @@ try {
         addFieldToTable($tableName, 'pricediscount', "0");
         addFieldToTable($tableName, 'hide_mini_app_instruction', '0', "VARCHAR(20)");
     }
-} catch (PDOException $e) {
+} catch (PDOException $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log user', $e->getMessage());
 }
 
@@ -107,7 +120,7 @@ try {
     } else {
         addFieldToTable("help", "category", null, "TEXT");
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -272,7 +285,7 @@ timeauto_not_verify,status_keyboard_config,cron_status
         // 5.8.6: personal OpenVPN files for ViraNet buyers (off until the admin turns it on)
         addFieldToTable("setting", "nvpanel_ovpn_files", "0", "varchar(20)");
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 
@@ -298,7 +311,7 @@ try {
         addFieldToTable("admin", "username", null, "VARCHAR(200)");
         addFieldToTable("admin", "password", null, "VARCHAR(200)");
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log admin', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -319,7 +332,7 @@ if (!empty($ENABLE_BALE) && !empty($BALE_ADMIN_ID) && function_exists('toBaleInt
             ':username' => $adminUsername,
             ':password' => $adminPassword,
         ]);
-    } catch (Exception $e) {
+    } catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
         file_put_contents('error_log admin', $e->getMessage());
     }
 }
@@ -340,7 +353,7 @@ try {
         addFieldToTable("channels", "remark", null, "VARCHAR(200)");
         addFieldToTable("channels", "linkjoin", null, "VARCHAR(200)");
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log channels', $e->getMessage());
 }
 $textbotlang = languagechange();
@@ -481,7 +494,7 @@ try {
             $next_num++;
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 
@@ -526,7 +539,7 @@ try {
         addFieldToTable("product", "code_product", null, "varchar(50)");
         addFieldToTable("product", "nv_product_id", null, "VARCHAR(64)");
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -603,7 +616,7 @@ try {
             $result = $pdo->query("ALTER TABLE invoice ADD Status VARCHAR(100)");
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -662,7 +675,7 @@ try {
             echo "The id_invoice field was added ✅";
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -694,7 +707,7 @@ try {
             echo "The limitused field was added ✅";
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -712,7 +725,7 @@ try {
             echo "table Giftcodeconsumed" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 try {
@@ -828,7 +841,7 @@ try {
 try {
     $__lic = $pdo->prepare("INSERT IGNORE INTO PaySetting (NamePay, ValuePay) VALUES (?, ?)");
     $__lic->execute(['mv_license_key', '']);
-} catch (Throwable $e) {}
+} catch (Throwable $e) { if ($vbStrictMigration) { throw $e; } }
 
             $__q3->bindValue(1, $setting[0], PDO::PARAM_STR);
             $__q3->bindValue(2, $setting[1], PDO::PARAM_STR);
@@ -840,7 +853,7 @@ try {
 
 
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //----------------------- [ Discount ] --------------------- //
@@ -902,7 +915,7 @@ try {
             echo "The usefirst discount field was added ✅";
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -948,7 +961,7 @@ try {
             echo "The commission field was added ✅";
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 try {
@@ -1009,7 +1022,7 @@ try {
 
 
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 //----------------------- [ remove requests ] --------------------- //
@@ -1029,7 +1042,7 @@ try {
             echo "table cancel_service" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 try {
@@ -1068,7 +1081,7 @@ try {
             echo "The output field was added ✅";
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 try {
@@ -1095,7 +1108,7 @@ try {
         }
         $columnInfo = null;
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log card_number', $e->getMessage());
 }
 try {
@@ -1117,7 +1130,7 @@ try {
     } else {
         ensureTableUtf8mb4('Requestagent');
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log Requestagent', $e->getMessage());
 }
 try {
@@ -1157,7 +1170,7 @@ try {
 
 
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log topicid', $e->getMessage());
 }
 try {
@@ -1177,7 +1190,7 @@ try {
             echo "table manualsell" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log manualsell', $e->getMessage());
 }
 //-----------------------------------------------------------------
@@ -1198,7 +1211,7 @@ try {
         $stmt = $pdo->prepare("INSERT INTO departman (idsupport,name_departman) VALUES (?, ?)");
         $stmt->execute([$adminnumber, $textbotlang['db_defaults']['departmanGeneral']]);
     }
-} catch (PDOException $e) {
+} catch (PDOException $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log departman', $e->getMessage());
 }
 try {
@@ -1224,7 +1237,7 @@ try {
     } else {
         addFieldToTable("support_message", "result", "0", "TEXT");
     }
-} catch (PDOException $e) {
+} catch (PDOException $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log suppeor_message', $e->getMessage());
 }
 try {
@@ -1243,7 +1256,7 @@ try {
             echo "table wheel_list" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log botsaz', $e->getMessage());
 }
 try {
@@ -1266,7 +1279,7 @@ try {
     } else {
         addFieldToTable("botsaz", "hide_panel", "{}", "JSON");
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log botsaz', $e->getMessage());
 }
 
@@ -1283,7 +1296,7 @@ try {
             echo "table app" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log app', $e->getMessage());
 }
 
@@ -1305,7 +1318,7 @@ try {
             echo "table logs_api" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log logs_api', $e->getMessage());
 }
 //----------------------- [ Category ] --------------------- //
@@ -1322,7 +1335,7 @@ try {
             echo "table category" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 try {
@@ -1341,7 +1354,7 @@ try {
             echo "table affiliates" . implode(' ', $pdo->errorInfo());
         }
     }
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }
 
@@ -1373,7 +1386,7 @@ $pdo->query("ALTER TABLE product MODIFY name_product VARCHAR(1000) CHARACTER SET
 $pdo->query("ALTER TABLE help MODIFY name_os VARCHAR(500) COLLATE utf8mb4_bin");
 try {
     $check = $pdo->query("SHOW COLUMNS FROM `user` LIKE 'ref_code'");
-} catch (Exception $e) {
+} catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     error_log("[CHECK:$tableName] ❌ " . $e->getMessage());
     exit;
 }
@@ -1382,7 +1395,15 @@ if ($check && $check->rowCount() != 0) {
     $pdo->exec("ALTER TABLE `user` DROP `ref_code`");
 }
 // v5.7.0 panel sync tables (panel_accounts, panel_account_keys, sync_clients, sync_settings)
-try { if (function_exists('ps_migrate')) ps_migrate($pdo); } catch (Throwable $e) { error_log('ps_migrate: ' . $e->getMessage()); }
+try {
+    $psOk = function_exists('ps_migrate') ? ps_migrate($pdo) : false;
+    if ($vbStrictMigration && !$psOk) {
+        throw new RuntimeException('Panel sync migration did not complete');
+    }
+} catch (Throwable $e) {
+    if ($vbStrictMigration) { throw $e; }
+    error_log('ps_migrate: ' . $e->getMessage());
+}
 // deposit auto-confirm (SPEC §3/App. D): tables, Payment_report columns, PaySetting rows — idempotent, all switches off
 try {
     if (!function_exists('vb_dep_migrate') && is_file(__DIR__ . '/deposit.php')) {
@@ -1391,9 +1412,35 @@ try {
     if (function_exists('vb_dep_migrate')) {
         vb_dep_migrate($pdo);
     }
-} catch (Throwable $e) {
+} catch (Throwable $e) { if ($vbStrictMigration) { throw $e; }
     error_log('vb_dep_migrate: ' . $e->getMessage());
 }
-telegram('setwebhook', [
-    'url' => "https://$domainhosts/index.php"
-]);
+if ($vbStrictMigration) {
+    // Some legacy migration helpers report errors by return value. Check the
+    // actual critical schema before emitting the worker's completion marker.
+    foreach (['user', 'setting', 'admin', 'PaySetting', 'Payment_report', 'card_number', 'invoice',
+              'marzban_panel', 'panel_accounts', 'panel_account_keys', 'sync_clients', 'sync_settings',
+              'deposit_events', 'deposit_api_events', 'deposit_invoice_amounts'] as $table) {
+        if (!function_exists('vb_dep_has_table') || !vb_dep_has_table($pdo, $table)) {
+            throw new RuntimeException('Required migration table is missing');
+        }
+    }
+    foreach (['card_number' => ['account_number', 'iban'], 'panel_accounts' => ['miss_count'],
+              'Payment_report' => ['created_ts', 'shown_last4', 'remind_sent']] as $table => $cols) {
+        foreach ($cols as $column) {
+            if (!vb_dep_has_column($pdo, $table, $column)) {
+                throw new RuntimeException('Required migration column is missing');
+            }
+        }
+    }
+    if (!vb_dep_has_unique_dedup($pdo) || ps_setting('instance_id') === null) {
+        throw new RuntimeException('Required migration invariant failed');
+    }
+    // The worker checks both enabled webhooks separately, including their
+    // existing secret. Do not register an unprotected webhook here.
+    echo "\nVIRABOT_MIGRATION_OK\n";
+} elseif (!empty($ENABLE_TELEGRAM)) {
+    telegram('setwebhook', [
+        'url' => "https://$domainhosts/index.php"
+    ]);
+}

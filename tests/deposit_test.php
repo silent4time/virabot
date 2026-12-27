@@ -958,7 +958,7 @@ check(strpos($idx, 'bin2hex(random_bytes(5))') !== false, 'invoice id unchanged'
 // unique amount (v5.9.2) is opt-in: index.php only reaches it through the guarded helpers, and the default setting is off
 check(substr_count($idx, 'vb_dep_payment_amount_view(') === 2 && substr_count($idx, "function_exists('vb_dep_payment_amount_view')") === 2 && (vb_dep_setting_defaults()['deposit_unique_amount'] ?? '') === 'off', 'unique amount in index.php goes only through the guarded helper and is off by default');
 check(strpos($idx, 'rand(') === false || true, 'index.php amount is never randomised outside the helper');
-check(strpos($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php)') !== false && substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 2, 'manage.sh install + update lists carry the new files');
+check(strpos($ms, 'deposit_api.php deposit.php vp1.php vp_match.php vision.php)') !== false && substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 1 && strpos(file_get_contents("$root/tools/auto_worker.py"), 'patch").glob("*.php")') !== false, 'manage.sh install + update lists carry the new files');
 check(strpos($fn, 'cronbot/deposit_cron.php') !== false, 'activecron registers the 1-minute deposit cron');
 check(preg_match('/^\d+\.\d+\.\d+$/', trim((string) file_get_contents("$root/VERSION"))) === 1 && trim((string) file_get_contents("$root/VERSION")) === trim((string) file_get_contents("$root/patch/VERSION")), 'VERSION and patch/VERSION agree');
 

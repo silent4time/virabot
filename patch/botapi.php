@@ -626,13 +626,16 @@ $query = $update["inline_query"]["query"] ?? 0;
 
 // #-----------------------------#
 // اگر درخواست مربوط به پلتفرمی باشد که غیرفعال است، رد شود
-if ($CURRENT_PLATFORM === 'bale' && empty($ENABLE_BALE)) {
-    http_response_code(403);
-    exit;
-}
-if ($CURRENT_PLATFORM === 'telegram' && empty($ENABLE_TELEGRAM)) {
-    http_response_code(403);
-    exit;
+$vbSchemaCli = PHP_SAPI === 'cli' && defined('VIRABOT_SCHEMA_MIGRATION') && VIRABOT_SCHEMA_MIGRATION === true;
+if (!$vbSchemaCli) {
+    if ($CURRENT_PLATFORM === 'bale' && empty($ENABLE_BALE)) {
+        http_response_code(403);
+        exit;
+    }
+    if ($CURRENT_PLATFORM === 'telegram' && empty($ENABLE_TELEGRAM)) {
+        http_response_code(403);
+        exit;
+    }
 }
 
 // شناسه‌های کاربر بله را آفست می‌دهیم تا با شناسه‌ی یک کاربر تلگرام

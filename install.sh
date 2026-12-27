@@ -22,7 +22,7 @@ REPO_ZIP_GITHUB="https://github.com/${REPO_OWNER}/${REPO_NAME}/raw/main/${ZIP_NA
 REPO_BRANCH="${REPO_BRANCH:-main}"
 REPO_CODELOAD="https://codeload.github.com/${REPO_OWNER}/${REPO_NAME}/zip/refs/heads/${REPO_BRANCH}"
 SRC_DIR="/opt/virabot-src"
-WORK="/tmp/virabot_install_$$"
+WORK=""
 
 LOCAL_ZIP=""
 if [[ "${1:-}" == *.zip ]]; then
@@ -36,7 +36,7 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
 fi
 
 export DEBIAN_FRONTEND=noninteractive
-if [[ "${VIRABOT_UPDATED:-0}" != "1" ]]; then
+if [[ "${VIRABOT_UPDATED:-0}" != "1" && "${1:-}" != "update-bootstrap" && "${1:-}" != "update-worker" && "${1:-}" != "update" ]]; then
   echo "[*] Updating the server (apt update && apt upgrade)"
   apt-get update -y
   apt-get upgrade -y
@@ -45,18 +45,28 @@ fi
 command -v curl >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; apt-get install -y curl >/dev/null 2>&1; }
 command -v unzip >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; apt-get install -y unzip >/dev/null 2>&1; }
 
-mkdir -p "$WORK"
+WORK="$(mktemp -d /tmp/virabot-install.XXXXXXXX)"
+chmod 700 "$WORK"
+trap 'rm -rf "$WORK"' EXIT
 ZIP_FILE="$WORK/${ZIP_NAME}"
 
+# Never silently choose a ZIP from a web/app-writable directory. The administrator
+# may explicitly supply an offline ZIP from a protected root-owned location.
 pick_local_zip() {
-  local c
-  for c in "$LOCAL_ZIP" "/root/${ZIP_NAME}" "/home/${ZIP_NAME}"; do
-    if [[ -n "$c" && -f "$c" && -s "$c" ]]; then
-      echo "$c"
-      return 0
-    fi
-  done
-  return 1
+  [[ -n "$LOCAL_ZIP" ]] || return 1
+  python3 - "$LOCAL_ZIP" << 'PYLOCAL'
+import os, pathlib, stat, sys
+p=pathlib.Path(sys.argv[1]).absolute()
+if p.resolve(strict=True) != p: sys.exit(1)
+for f in (p, pathlib.Path(str(p)+".sha256")):
+    if not f.is_file() or f.is_symlink(): sys.exit(1)
+    st=f.stat()
+    if st.st_uid != 0 or st.st_mode & 0o022: sys.exit(1)
+for d in p.parents:
+    st=d.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or (st.st_mode & 0o022 and not (d == pathlib.Path("/tmp") and st.st_mode & stat.S_ISVTX)): sys.exit(1)
+print(p)
+PYLOCAL
 }
 
 echo "[*] Virabot installer"
@@ -87,13 +97,18 @@ verify_checksum() {
   return 1
 }
 
-if [[ "${SKIP_LOCAL:-0}" != "1" ]] && LOCAL_FOUND="$(pick_local_zip)"; then
-  echo "[*] Using local package: $LOCAL_FOUND"
+if [[ -n "$LOCAL_ZIP" && "${SKIP_LOCAL:-0}" != "1" ]]; then
+  if ! LOCAL_FOUND="$(pick_local_zip)"; then
+    echo "[x] Explicit local package/checksum must be root-owned, protected and not symlinks; refusing."
+    exit 1
+  fi
+  echo "[*] Using explicitly selected protected local package: $LOCAL_FOUND"
   if ! verify_checksum "$LOCAL_FOUND"; then
-    rm -rf "$WORK"
     exit 1
   fi
   cp -f "$LOCAL_FOUND" "$ZIP_FILE"
+  cp -f "${LOCAL_FOUND}.sha256" "${ZIP_FILE}.sha256"
+  verify_checksum "$ZIP_FILE" || exit 1
 else
   echo "[*] Downloading the public stable release (no GitHub token)..."
   if [[ -n "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ]]; then
@@ -105,7 +120,7 @@ else
     exit 1
   fi
   if ! python3 - "$ZIP_FILE" << 'PY'
-import hashlib, json, sys, urllib.request
+import hashlib, json, re, sys, urllib.request
 from urllib.parse import urlparse
 dest = sys.argv[1]
 api = "https://api.github.com/repos/silent4time/virabot/releases?per_page=20"
@@ -113,8 +128,9 @@ pins = {"api.github.com", "release-assets.githubusercontent.com", "objects.githu
 
 class Pin(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        host = urlparse(newurl).hostname
-        if host not in pins:
+        parts = urlparse(newurl)
+        host = parts.hostname
+        if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None,443) or host not in pins:
             raise RuntimeError("redirect rejected")
         return urllib.request.Request(newurl, headers={"User-Agent": "VirabotInstall", "Accept": "application/octet-stream"})
 
@@ -127,10 +143,9 @@ def get(url, accept):
 rels = json.loads(get(api, "application/vnd.github+json").decode())
 def ver(tag):
     tag = tag[1:] if tag.startswith("v") else tag
-    p = tag.split(".")
-    if len(p) != 3 or not all(x.isdigit() for x in p):
+    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",tag):
         return None
-    return tuple(int(x) for x in p)
+    return tuple(int(x) for x in tag.split("."))
 best = None
 for rel in rels:
     if rel.get("draft") or rel.get("prerelease"):
@@ -149,7 +164,9 @@ def asset(aid):
 raw = asset(best[1]["virabot-update.zip.sha256"]["id"]).decode().replace("\r\n", "\n").strip().split("\n")
 if len([ln for ln in raw if ln.strip()]) != 1:
     sys.exit(3)
-hexpart = raw[0].split()[0]
+m = re.fullmatch(r"([A-Fa-f0-9]{64})(?:[ \t]+\*?virabot-update\.zip)?", raw[0].strip())
+if not m: sys.exit(3)
+hexpart = m.group(1)
 blob = asset(best[1]["virabot-update.zip"]["id"])
 if hashlib.sha256(blob).hexdigest() != hexpart.lower():
     sys.exit(4)
@@ -172,12 +189,20 @@ echo "[*] Checking archive entries..."
 python3 - "$ZIP_FILE" << 'PY'
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
+seen=set()
+total=0
 for i in z.infolist():
     name = i.filename.replace("\\", "/")
     if name.startswith("/") or name.startswith("../") or "/../" in name or name == ".." or "\x00" in name:
         sys.exit(2)
     mode = (i.external_attr >> 16) & 0o170000
-    if mode == 0o120000:
+    if mode not in (0,0o100000,0o040000):
+        sys.exit(3)
+    if name in seen:
+        sys.exit(3)
+    seen.add(name)
+    total += i.file_size
+    if len(seen)>16000 or total>536870912:
         sys.exit(3)
 PY
 echo "[*] Extracting..."
@@ -207,10 +232,36 @@ fi
 rm -rf "$FOUND/update-server"
 rm -f "$FOUND/config.php" "$FOUND/.env"
 echo "[*] Installing source to $SRC_DIR ..."
-rm -rf "$SRC_DIR"
-mkdir -p "$SRC_DIR"
-cp -a "$FOUND"/. "$SRC_DIR/"
-chmod +x "$SRC_DIR/manage.sh" "$SRC_DIR/install.sh" 2>/dev/null || true
+# Root-owned management source is separated from the www-data application.
+# Stage a verified release under root-owned /opt; do not follow a symlink or
+# replace a source directory owned by the web/app user.
+python3 - "$SRC_DIR" << 'PYROOT'
+import pathlib,stat,sys
+p=pathlib.Path(sys.argv[1])
+for d in p.parents:
+    st=d.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        sys.exit(f"[x] Management source parent is not root-owned and protected: {d}")
+if p.exists() or p.is_symlink():
+    st=p.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        sys.exit(f"[x] Existing management source is not a protected root-owned directory: {p}")
+PYROOT
+STAGED="$(mktemp -d /opt/.virabot-src-new.XXXXXXXX)"
+cp -a "$FOUND"/. "$STAGED/"
+chmod 755 "$STAGED"
+chmod +x "$STAGED/manage.sh" "$STAGED/install.sh" 2>/dev/null || true
+OLD=""
+if [[ -d "$SRC_DIR" ]]; then
+  OLD="$(mktemp -d /opt/.virabot-src-old.XXXXXXXX)"
+  rmdir "$OLD"
+  mv "$SRC_DIR" "$OLD"
+fi
+if ! mv "$STAGED" "$SRC_DIR"; then
+  [[ -z "$OLD" ]] || mv "$OLD" "$SRC_DIR"
+  exit 1
+fi
+[[ -z "$OLD" ]] || rm -rf "$OLD"
 ln -sf "$SRC_DIR/manage.sh" /usr/local/bin/virabot
 rm -rf "$WORK"
 

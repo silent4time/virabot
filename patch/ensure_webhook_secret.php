@@ -17,6 +17,12 @@ if (preg_match('/^\s*\$WEBHOOK_SECRET_TOKEN\s*=\s*[\'"]([^\'"]*)[\'"]\s*;/m', $s
 }
 $invalid = ($current === null || $current === '' || strpos($current, '{') !== false || strlen($current) < 16);
 $reregister = in_array('--reregister', $argv, true);
+$vbStrictWebhook = getenv('VIRABOT_AUTO_UPDATE') === '1';
+if ($vbStrictWebhook && $invalid) {
+    // A normal app update never changes the application's live config/secret.
+    fwrite(STDERR, "Existing webhook secret is missing; supervised repair required\n");
+    exit(1);
+}
 if ($invalid) {
     $secret = bin2hex(random_bytes(24));
     if ($current === null) {
@@ -46,7 +52,22 @@ $ENABLE_TELEGRAM = $ENABLE_BALE = false;
     ob_start();
     try {
         require $cfgFile;
+        if (getenv('VIRABOT_AUTO_UPDATE') === '1') {
+            // The live bot gives DB-stored Bale token overrides precedence
+            // over the original config; check the same effective credentials.
+            if (!empty($TELEGRAM_APIKEY)) {
+                $APIKEY = $TELEGRAM_APIKEY;
+            }
+            if (!empty($ENABLE_BALE) && isset($pdo) && $pdo instanceof PDO) {
+                $st = $pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay='bale_bot_token'");
+                $override = $st->fetchColumn();
+                if (is_string($override) && $override !== '') {
+                    $BALE_APIKEY = $override;
+                }
+            }
+        }
     } catch (Throwable $e) {
+        if (getenv('VIRABOT_AUTO_UPDATE') === '1') { throw $e; }
     }
     ob_end_clean();
     $APIKEY = $APIKEY ?? '';
@@ -58,21 +79,40 @@ $ENABLE_TELEGRAM = $ENABLE_BALE = false;
 $domain = trim((string) $domainhosts);
 if ($domain === '' || strpos($domain, '{') !== false) {
     echo "domain unknown; re-register webhooks manually\n";
-    exit(0);
+    exit($vbStrictWebhook ? 1 : 0);
 }
 $post = function ($url, array $fields) {
     $ch = curl_init($url);
-    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $fields, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $fields, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2]);
     $r = curl_exec($ch);
     curl_close($ch);
     return is_string($r) ? $r : '{"ok":false}';
 };
-if ($ENABLE_TELEGRAM && $APIKEY !== '' && strpos($APIKEY, '{') === false) {
-    $r = $post('https://api.telegram.org/bot' . $APIKEY . '/setWebhook', ['url' => 'https://' . $domain . '/index.php', 'secret_token' => $secret]);
-    echo "Telegram webhook: " . (strpos($r, '"ok":true') !== false ? 'ok' : 'failed') . "\n";
+$ok = true;
+if ($ENABLE_TELEGRAM) {
+    if ($APIKEY === '' || $APIKEY === 'disabled' || strpos($APIKEY, '{') !== false) {
+        $ok = false;
+    } else {
+        $r = $post('https://api.telegram.org/bot' . $APIKEY . '/setWebhook', ['url' => 'https://' . $domain . '/index.php', 'secret_token' => $secret]);
+        $tgOk = (json_decode($r, true)['ok'] ?? false) === true;
+        $ok = $ok && $tgOk;
+        echo "Telegram webhook: " . ($tgOk ? 'ok' : 'failed') . "\n";
+    }
 }
-if ($ENABLE_BALE && $BALE_APIKEY !== '' && $BALE_APIKEY !== 'disabled' && strpos($BALE_APIKEY, '{') === false) {
-    // Bale does not deliver the secret_token header, so the secret also rides in the URL.
-    $r = $post('https://tapi.bale.ai/bot' . $BALE_APIKEY . '/setWebhook', ['url' => 'https://' . $domain . '/index.php?platform=bale&secret=' . $secret, 'secret_token' => $secret]);
-    echo "Bale webhook: " . (strpos($r, '"ok":true') !== false ? 'ok' : 'failed') . "\n";
+if ($ENABLE_BALE) {
+    if ($BALE_APIKEY === '' || $BALE_APIKEY === 'disabled' || strpos($BALE_APIKEY, '{') !== false) {
+        $ok = false;
+    } else {
+        // Bale does not deliver the secret_token header, so the secret also rides in the URL.
+        $r = $post('https://tapi.bale.ai/bot' . $BALE_APIKEY . '/setWebhook', ['url' => 'https://' . $domain . '/index.php?platform=bale&secret=' . $secret, 'secret_token' => $secret]);
+        $baleOk = (json_decode($r, true)['ok'] ?? false) === true;
+        $ok = $ok && $baleOk;
+        echo "Bale webhook: " . ($baleOk ? 'ok' : 'failed') . "\n";
+    }
+}
+if ($vbStrictWebhook) {
+    if (!$ok || (!$ENABLE_TELEGRAM && !$ENABLE_BALE)) {
+        exit(1);
+    }
+    echo "VIRABOT_WEBHOOK_OK\n";
 }
