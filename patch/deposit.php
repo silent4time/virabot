@@ -2122,10 +2122,13 @@ function vb_dep_normalize_card_detail(string $field, $value): ?string
     // Accept visible separators, not arbitrary letters, markup or punctuation.
     if ($field === 'account_number') {
         $value = preg_replace('/[ -]/', '', $value);
-        return preg_match('/^[0-9]{1,34}$/D', $value) ? $value : null;
+        return preg_match('/^[0-9]{5,34}$/D', $value) ? $value : null;
     }
     $value = strtoupper(str_replace(' ', '', $value));
-    if (preg_match('/^IR[0-9]{24}$/D', $value) !== 1) {
+    if (preg_match('/^[0-9]{24}$/D', $value) === 1) {
+        $value = 'IR' . $value;
+    }
+    if (preg_match('/^IR[0-9]{24}$/D', $value) !== 1 || (int) substr($value, 2, 2) < 2 || (int) substr($value, 2, 2) > 98) {
         return null;
     }
     // ISO 13616 checksum using small integers (never cast the full identifier).
@@ -2358,7 +2361,7 @@ function vb_dep_admin_handle(): bool
                 return true;
             }
             if (!vb_dep_save_card_details($pdo, $edit[2], [$edit[1] => $value])) {
-                sendmessage($from_id, 'شماره نامعتبر است؛ دوباره وارد کنید (شبا باید IR و ۲۴ رقم با رقم کنترل معتبر باشد). برای پاک‌کردن، فقط - را بفرستید.', null, 'HTML');
+                sendmessage($from_id, 'شماره نامعتبر است؛ شماره حساب باید کامل و شامل ۵ تا ۳۴ رقم باشد (فاصله و خط تیره مجاز است)؛ شبا ۲۴ رقم با رقم کنترل معتبر است (با IR یا بدون آن). برای پاک‌کردن، فقط - را بفرستید.', null, 'HTML');
                 return true;
             }
             step('home', $from_id);

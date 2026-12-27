@@ -1417,6 +1417,25 @@ check(vb_dep_normalize_card_detail('account_number', '۰۰۱۲-٣٤ ۵۶') === '
 check(vb_dep_normalize_card_detail('iban', strtolower(substr($iban, 0, 4)) . ' ' . substr($iban, 4)) === $iban, 'IBAN normalizes case/spaces and validates check digits');
 check(vb_dep_normalize_card_detail('iban', $badIban) === null && vb_dep_normalize_card_detail('iban', 'IR1234') === null, 'bad IBAN checksum and length rejected');
 check(vb_dep_normalize_card_detail('account_number', '000x') === null && vb_dep_normalize_card_detail('account_number', str_repeat('1', 35)) === null, 'invalid account characters and length rejected');
+check(vb_dep_normalize_card_detail('account_number', '۰۰۱۲') === null && vb_dep_normalize_card_detail('account_number', '1-234') === null && vb_dep_normalize_card_detail('account_number', '00001') === '00001', 'full account requires at least five digits; separators do not count');
+check(vb_dep_card_details(['account_number' => '1234', 'iban' => 'IR1234']) === ['account_number' => '', 'iban' => ''], 'short legacy masks are hidden from customer messages and copy buttons');
+check(vb_dep_normalize_card_detail('iban', substr($iban, 2)) === $iban, 'bare 24 digit IBAN paste gets IR prefix');
+// Demonstrate that mod-97 alone would also accept a forbidden equivalent outside 02..98.
+foreach ([2 => 99, 97 => 0, 98 => 1] as $correct => $forbidden) {
+    for ($n = 0; $n < 97; $n++) {
+        $suffix = str_pad((string) $n, 22, '0', STR_PAD_LEFT);
+        $rem = 0;
+        foreach (str_split($suffix . '182700') as $d) {
+            $rem = ($rem * 10 + (int) $d) % 97;
+        }
+        if (98 - $rem === $correct) {
+            $valid = 'IR' . str_pad((string) $correct, 2, '0', STR_PAD_LEFT) . $suffix;
+            $invalid = 'IR' . str_pad((string) $forbidden, 2, '0', STR_PAD_LEFT) . $suffix;
+            check(vb_dep_normalize_card_detail('iban', $valid) === $valid && vb_dep_normalize_card_detail('iban', $invalid) === null, 'IBAN check digits must be within 02..98: ' . $forbidden);
+            break;
+        }
+    }
+}
 check(!vb_dep_save_card_details($pdo, $aid, ['account_number' => '00123456', 'iban' => $badIban]) && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['account_number'] === '', 'invalid pair saves neither field');
 check(vb_dep_save_card_details($pdo, $aid, ['account_number' => '۰۰۱۲۳۴۵۶', 'iban' => $iban]), 'save normalized per-card details');
 check(vb_dep_save_card_details($pdo, $bid, ['account_number' => '00009876']), 'save only account on a second card');
