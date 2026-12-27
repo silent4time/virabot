@@ -11,7 +11,7 @@ if (!function_exists('vb_dep_settings')) {
 }
 $adminRow = db_fetch($pdo, "SELECT id_admin, rule FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
 $isOwner = $adminRow && (string) ($adminRow['rule'] ?? '') === 'administrator';
-if (!vb_dep_has_table($pdo, 'deposit_events')) {
+if (!vb_dep_has_table($pdo, 'deposit_events') || !vb_dep_has_column($pdo, 'card_number', 'account_number') || !vb_dep_has_column($pdo, 'card_number', 'iban')) {
     vb_dep_migrate($pdo);
 }
 $h = function ($v) {
@@ -85,6 +85,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             flash('success', 'تنظیمات ذخیره شد.');
         }
+    } elseif ($act === 'save_card_details') {
+        $id = $_POST['card_id'] ?? null;
+        $account = $_POST['account_number'] ?? null;
+        $iban = $_POST['iban'] ?? null;
+        if (is_string($id) && vb_dep_save_card_details($pdo, $id, ['account_number' => $account, 'iban' => $iban])) {
+            flash('success', 'شماره حساب و شبای همین کارت ذخیره شد.');
+        } else {
+            flash('error', 'کارت یا شماره حساب/شبا نامعتبر است. شماره حساب باید کامل و شامل ۵ تا ۳۴ رقم باشد (فاصله و خط تیره مجاز است)؛ شبا ۲۴ رقم با رقم کنترل معتبر است (با IR یا بدون آن).');
+        }
     } elseif ($act === 'rotate_token' && !empty($_POST['confirm'])) {
         vb_dep_set($pdo, 'deposit_api_token', vb_dep_new_token());
         flash('success', 'توکن API عوض شد؛ QR جدید را در ویراپی اسکن کنید.');
@@ -155,6 +164,21 @@ $tok = (string) $s['deposit_api_token'];
       <label>کمترین اطمینان: <input type="number" step="0.05" min="0.7" max="1" name="ocr_min_conf" value="<?= $h($s['ocr_min_conf']) ?>" dir="ltr" style="width:80px"></label><br>
       <button class="btn btn-primary" type="submit">ذخیره</button>
     </form>
+    <hr>
+    <h3>شماره حساب و شماره شبا (برای هر کارت)</h3>
+    <p>این شماره‌های اختیاری فقط برای همان کارت بانکی به مشتری نشان داده می‌شوند. شماره حساب کامل (۵ تا ۳۴ رقم، با فاصله یا خط تیره) و شبای ۲۴ رقمی معتبر (با IR یا بدون آن) را وارد کنید. برای پاک کردن هر مقدار، فیلد آن را خالی و ذخیره کنید. کارت جدید را از منوی کارت‌به‌کارت ربات ثبت کنید.</p>
+    <?php $cards = vb_dep_cards($pdo); if (!$cards): ?><p>کارت بانکی ثبت نشده است.</p><?php endif; ?>
+    <?php foreach ($cards as $card): $details = vb_dep_card_details($card); ?>
+    <form method="post" style="margin-bottom:12px">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+      <input type="hidden" name="action" value="save_card_details">
+      <input type="hidden" name="card_id" value="<?= $h(vb_dep_card_id((string) $card['cardnumber'])) ?>">
+      <p>شماره کارت: <code dir="ltr"><?= $h($card['cardnumber']) ?></code> — <?= $h($card['namecard']) ?></p>
+      <label>شماره حساب: <input type="text" name="account_number" value="<?= $h($details['account_number']) ?>" dir="ltr" inputmode="numeric" maxlength="64" autocomplete="off"></label><br>
+      <label>شماره شبا: <input type="text" name="iban" value="<?= $h($details['iban']) ?>" dir="ltr" maxlength="64" autocomplete="off" placeholder="IR…"></label><br>
+      <button class="btn btn-primary" type="submit">ذخیره این کارت</button>
+    </form>
+    <?php endforeach; ?>
     <hr>
     <form method="post" style="display:inline">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="show_qr">

@@ -315,6 +315,14 @@ function vb_dep_migrate(PDO $pdo): array
             }
         }
     }
+    if (vb_dep_has_table($pdo, 'card_number')) {
+        foreach (vb_dep_card_detail_columns() as $col => $type) {
+            if (!vb_dep_has_column($pdo, 'card_number', $col)) {
+                $pdo->exec('ALTER TABLE card_number ADD ' . $col . ' ' . $type);
+                $done[] = 'card_number.' . $col;
+            }
+        }
+    }
     if (vb_dep_has_table($pdo, 'PaySetting')) {
         $ins = $pdo->prepare(($mysql ? 'INSERT IGNORE' : 'INSERT OR IGNORE') . ' INTO PaySetting (NamePay, ValuePay) VALUES (?, ?)');
         foreach (vb_dep_setting_defaults() as $name => $def) {
@@ -2094,6 +2102,157 @@ function vb_dep_admin_apply(PDO $pdo, string $act): array
     return ['ok' => false, 'note' => '', 'confirm' => ''];
 }
 
+/* ------------------------------------------------------------------ per-card receiving accounts */
+
+function vb_dep_card_detail_columns(): array
+{
+    return ['account_number' => 'VARCHAR(34) NULL', 'iban' => 'VARCHAR(26) NULL'];
+}
+
+/** Optional strings: null means invalid; empty string means explicitly cleared. */
+function vb_dep_normalize_card_detail(string $field, $value): ?string
+{
+    if (!is_string($value) || !isset(vb_dep_card_detail_columns()[$field])) {
+        return null;
+    }
+    $value = trim(vb_dep_digits($value));
+    if ($value === '') {
+        return '';
+    }
+    // Accept visible separators, not arbitrary letters, markup or punctuation.
+    if ($field === 'account_number') {
+        $value = preg_replace('/[ -]/', '', $value);
+        return preg_match('/^[0-9]{5,34}$/D', $value) ? $value : null;
+    }
+    $value = strtoupper(str_replace(' ', '', $value));
+    if (preg_match('/^[0-9]{24}$/D', $value) === 1) {
+        $value = 'IR' . $value;
+    }
+    if (preg_match('/^IR[0-9]{24}$/D', $value) !== 1 || (int) substr($value, 2, 2) < 2 || (int) substr($value, 2, 2) > 98) {
+        return null;
+    }
+    // ISO 13616 checksum using small integers (never cast the full identifier).
+    $digits = substr($value, 4) . '1827' . substr($value, 2, 2);
+    $mod = 0;
+    foreach (str_split($digits) as $digit) {
+        $mod = ($mod * 10 + (int) $digit) % 97;
+    }
+    return $mod === 1 ? $value : null;
+}
+
+/** All consumers read fields from the exact row whose card number is displayed. */
+function vb_dep_card_details(array $card): array
+{
+    $out = [];
+    foreach (array_keys(vb_dep_card_detail_columns()) as $field) {
+        $v = vb_dep_normalize_card_detail($field, $card[$field] ?? '');
+        $out[$field] = $v ?? '';
+    }
+    return $out;
+}
+
+function vb_dep_card_detail_label(string $field): string
+{
+    return $field === 'account_number' ? 'شماره حساب' : 'شماره شبا';
+}
+
+function vb_dep_card_detail_text(array $card): string
+{
+    $text = '';
+    foreach (vb_dep_card_details($card) as $field => $value) {
+        if ($value !== '') {
+            $text .= "\n" . vb_dep_card_detail_label($field) . ": <code>" . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . "</code>";
+        }
+    }
+    return $text;
+}
+
+/** Telegram copy buttons follow the existing copy-card setting. Plain numbers remain in the message. */
+function vb_dep_card_detail_copy_rows(array $card): array
+{
+    $rows = [];
+    foreach (vb_dep_card_details($card) as $field => $value) {
+        if ($value !== '') {
+            $rows[] = [['text' => '📋 کپی ' . vb_dep_card_detail_label($field), 'copy_text' => ['text' => $value]]];
+        }
+    }
+    return $rows;
+}
+
+function vb_dep_card_id(string $cardnumber): string
+{
+    return substr(hash('sha256', $cardnumber), 0, 24);
+}
+
+function vb_dep_cards(PDO $pdo): array
+{
+    return $pdo->query('SELECT * FROM card_number ORDER BY cardnumber')->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function vb_dep_find_card(PDO $pdo, string $id): ?array
+{
+    $matches = array_values(array_filter(vb_dep_cards($pdo), static function (array $card) use ($id): bool {
+        return hash_equals(vb_dep_card_id((string) $card['cardnumber']), $id);
+    }));
+    return count($matches) === 1 ? $matches[0] : null;
+}
+
+/** Validate all requested changes before a single per-card write. Never creates a card or changes matching. */
+function vb_dep_save_card_details(PDO $pdo, string $id, array $changes): bool
+{
+    $card = vb_dep_find_card($pdo, $id);
+    if ($card === null || $changes === []) {
+        return false;
+    }
+    $set = [];
+    $params = [];
+    foreach ($changes as $field => $value) {
+        $normalized = vb_dep_normalize_card_detail($field, $value);
+        if ($normalized === null) {
+            return false;
+        }
+        $set[] = $field . ' = ?';
+        $params[] = $normalized === '' ? null : $normalized;
+    }
+    $params[] = (string) $card['cardnumber'];
+    $st = $pdo->prepare('UPDATE card_number SET ' . implode(', ', $set) . ' WHERE cardnumber = ?');
+    if (!$st->execute($params)) {
+        return false;
+    }
+    return vb_dep_find_card($pdo, $id) !== null;
+}
+
+function vb_dep_card_detail_screen(PDO $pdo): array
+{
+    $rows = [];
+    $text = "🏦 <b>شماره حساب و شبا</b>\n\nشماره‌های اختیاری را فقط برای کارت متناظر ثبت کنید. به مشتری همان کارت و اطلاعات حساب آن نشان داده می‌شود.\nکارت جدید را از منوی کارت‌به‌کارت ثبت کنید.";
+    foreach (vb_dep_cards($pdo) as $card) {
+        $number = (string) $card['cardnumber'];
+        $rows[] = [['text' => '💳 ' . $number, 'callback_data' => 'vpay_card_' . vb_dep_card_id($number)]];
+    }
+    if ($rows === []) {
+        $text .= "\n\nکارت بانکی ثبت نشده است.";
+    }
+    $rows[] = [['text' => '↩️ بازگشت', 'callback_data' => 'vpay_menu']];
+    return ['text' => $text, 'kb' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE)];
+}
+
+function vb_dep_single_card_screen(array $card, string $note = ''): array
+{
+    $id = vb_dep_card_id((string) $card['cardnumber']);
+    $text = "💳 کارت: <code>" . htmlspecialchars((string) $card['cardnumber'], ENT_QUOTES, 'UTF-8') . "</code>";
+    $rows = [];
+    foreach (vb_dep_card_details($card) as $field => $value) {
+        $text .= "\n" . vb_dep_card_detail_label($field) . ': ' . ($value === '' ? 'ثبت نشده' : '<code>' . $value . '</code>');
+        $rows[] = [['text' => '✏️ ' . vb_dep_card_detail_label($field), 'callback_data' => 'vpay_edit_' . $field . '_' . $id]];
+    }
+    $rows[] = [['text' => '↩️ بازگشت', 'callback_data' => 'vpay_cards']];
+    if ($note !== '') {
+        $text .= "\n\n" . $note;
+    }
+    return ['text' => $text, 'kb' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE)];
+}
+
 /** Text + inline keyboard of the bot's «ویراپی» screen. */
 function vb_dep_admin_screen(PDO $pdo, string $domain): array
 {
@@ -2124,6 +2283,7 @@ function vb_dep_admin_screen(PDO $pdo, string $domain): array
         [['text' => '🤖 تأیید خودکار: ' . $onoff('deposit_auto'), 'callback_data' => 'vpay_auto']],
         [['text' => '🔀 روش: ' . ($single ? 'فقط واریز' : 'رسید لازم'), 'callback_data' => 'vpay_mode']],
         [['text' => '🎯 مبلغ یکتا: ' . ($uq['on'] ? 'روشن' : 'خاموش'), 'callback_data' => 'vpay_uniq'], ['text' => '↕️ جهت: ' . ($uq['direction'] === 'subtract' ? 'کاهش' : 'افزایش'), 'callback_data' => 'vpay_udir']],
+        [['text' => '🏦 شماره حساب و شبا (هر کارت)', 'callback_data' => 'vpay_cards']],
         [['text' => '📷 QR اتصال به ویراپی', 'callback_data' => 'vpay_qr'], ['text' => '🔄 بازتولید توکن', 'callback_data' => 'vpay_rot']],
         [['text' => '🖥 صفحهٔ ویراپی در پیشخوان وب', 'url' => 'https://' . trim($domain) . '/panel/deposit.php']],
         [['text' => '🏠 بازگشت', 'callback_data' => 'admin']],
@@ -2145,9 +2305,10 @@ function vb_dep_confirm_kb(string $yes, string $yesText): string
  */
 function vb_dep_admin_handle(): bool
 {
-    global $datain, $from_id, $message_id, $pdo, $domainhosts, $adminrulecheck, $callback_query_id;
+    global $datain, $from_id, $message_id, $pdo, $domainhosts, $adminrulecheck, $callback_query_id, $user, $text, $textbotlang;
     $d = (string) ($datain ?? '');
-    if (strncmp($d, 'vpay_', 5) !== 0) {
+    $editing = preg_match('/^vpay_edit_(account_number|iban)_([a-f0-9]{24})$/D', (string) ($user['step'] ?? ''), $edit) === 1;
+    if (strncmp($d, 'vpay_', 5) !== 0 && !$editing) {
         return false;
     }
     if (($adminrulecheck['rule'] ?? '') !== 'administrator' || !isset($pdo) || !($pdo instanceof PDO) || !function_exists('sendmessage')) {
@@ -2172,8 +2333,76 @@ function vb_dep_admin_handle(): bool
             sendmessage($from_id, $scr['text'], $scr['kb'], 'HTML');
         }
     };
-    if (!vb_dep_has_table($pdo, 'deposit_events')) {
+    if (!vb_dep_has_table($pdo, 'deposit_events') || !vb_dep_has_column($pdo, 'card_number', 'account_number') || !vb_dep_has_column($pdo, 'card_number', 'iban')) {
         vb_dep_migrate($pdo);
+    }
+    // Text input is scoped to the exact selected card + field in this administrator's step.
+    // Other callbacks, /start and back buttons cancel the pending edit instead of modifying anything.
+    if ($editing) {
+        if ($d !== '' || (is_string($text) && (
+            strncmp($text, '/', 1) === 0
+            || $text === ($textbotlang['users']['backbtn'] ?? null)
+            || $text === ($textbotlang['Admin']['backAdminBtn'] ?? null)
+            || $text === '◀️ بازگشت به منوی مدیریت'
+        ))) {
+            step('home', $from_id);
+            if (strncmp($d, 'vpay_', 5) !== 0) {
+                return false;
+            }
+        } elseif (!is_string($text) || trim($text) === '') {
+            sendmessage($from_id, 'لطفاً شماره را به صورت متن بفرستید یا دکمهٔ انصراف را بزنید.', null, 'HTML');
+            return true;
+        } else {
+            $value = trim($text) === '-' ? '' : $text;
+            $card = vb_dep_find_card($pdo, $edit[2]);
+            if ($card === null) {
+                step('home', $from_id);
+                sendmessage($from_id, 'کارت دیگر ثبت نشده است.', null, 'HTML');
+                return true;
+            }
+            if (!vb_dep_save_card_details($pdo, $edit[2], [$edit[1] => $value])) {
+                sendmessage($from_id, 'شماره نامعتبر است؛ شماره حساب باید کامل و شامل ۵ تا ۳۴ رقم باشد (فاصله و خط تیره مجاز است)؛ شبا ۲۴ رقم با رقم کنترل معتبر است (با IR یا بدون آن). برای پاک‌کردن، فقط - را بفرستید.', null, 'HTML');
+                return true;
+            }
+            step('home', $from_id);
+            $saved = vb_dep_find_card($pdo, $edit[2]);
+            if ($saved !== null) {
+                $scr = vb_dep_single_card_screen($saved, '✅ ذخیره شد.');
+                sendmessage($from_id, $scr['text'], $scr['kb'], 'HTML');
+            }
+            return true;
+        }
+    }
+    $render = function (array $scr) use ($answer, $from_id, $message_id) {
+        $answer();
+        if (!empty($message_id) && function_exists('Editmessagetext')) {
+            Editmessagetext($from_id, $message_id, $scr['text'], $scr['kb'], 'HTML');
+        } else {
+            sendmessage($from_id, $scr['text'], $scr['kb'], 'HTML');
+        }
+    };
+    if ($d === 'vpay_cards') {
+        $render(vb_dep_card_detail_screen($pdo));
+        return true;
+    }
+    if (preg_match('/^vpay_card_([a-f0-9]{24})$/D', $d, $m)) {
+        $card = vb_dep_find_card($pdo, $m[1]);
+        $render($card !== null ? vb_dep_single_card_screen($card) : vb_dep_card_detail_screen($pdo));
+        return true;
+    }
+    if (preg_match('/^vpay_edit_(account_number|iban)_([a-f0-9]{24})$/D', $d, $m)) {
+        $card = vb_dep_find_card($pdo, $m[2]);
+        if ($card === null) {
+            $render(vb_dep_card_detail_screen($pdo));
+            return true;
+        }
+        step($d, $from_id);
+        $label = vb_dep_card_detail_label($m[1]);
+        $render([
+            'text' => "✏️ " . $label . " کارت <code>" . htmlspecialchars((string) $card['cardnumber'], ENT_QUOTES, 'UTF-8') . "</code> را بفرستید.\nبرای پاک‌کردن مقدار قبلی فقط - بفرستید.",
+            'kb' => json_encode(['inline_keyboard' => [[['text' => '↩️ انصراف', 'callback_data' => 'vpay_card_' . $m[2]]]]], JSON_UNESCAPED_UNICODE),
+        ]);
+        return true;
     }
     switch ($d) {
         case 'vpay_menu':
