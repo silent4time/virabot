@@ -1,0 +1,27 @@
+name: ViraBot application tests
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install PHP test extensions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y php-cli php-sqlite3 php-mbstring php-curl php-xml php-zip php-mysql
+      - name: PHP regression suites (local fixtures only)
+        run: |
+          set -e
+          for t in tests/*_test.php; do php "$t"; done
+          bash manage.sh update-selftest
+      - name: Unprivileged updater simulations
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          TEST_PHP: /usr/bin/php
+        run: python3 tests/auto_update_worker_test.py

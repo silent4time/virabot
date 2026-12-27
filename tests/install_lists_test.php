@@ -19,8 +19,8 @@ $ms = file_get_contents("$root/manage.sh");
 preg_match('/^PATCH_FILES=\(([^)]*)\)/m', $ms, $m);
 $list = isset($m[1]) ? preg_split('/\s+/', trim($m[1])) : [];
 check(count($list) > 10, 'PATCH_FILES array defined once at top level');
-check(substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 2, 'install and update both copy PATCH_FILES (one list, no drift)');
-check(substr_count($ms, 'cp -f "${src_patch}/cronbot/"*.php') === 2, 'install and update both copy the whole patch/cronbot directory (croncard, payment_expire, deposit_cron …)');
+check(substr_count($ms, 'for f in "${PATCH_FILES[@]}"; do') === 1 && strpos($ms, 'auto_update_setup --manual') !== false, 'installer copies PATCH_FILES; worker coverage is verified by auto_update_worker_test.py');
+check(substr_count($ms, 'cp -f "${src_patch}/cronbot/"*.php') === 1 && strpos(file_get_contents("$root/tools/auto_worker.py"), 'cronbot/" + p.name') !== false, 'installer and worker copy cronbot PHP files');
 foreach ($list as $f) {
     check(is_file("$root/patch/$f"), "listed file exists: patch/$f");
 }

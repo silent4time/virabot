@@ -67,7 +67,7 @@ function vb_update_fetch_release(string $root, int $now): array
     }
     $headers = [
         'Accept' => 'application/vnd.github+json',
-        'User-Agent' => 'VirabotUpdate/5.9.3',
+        'User-Agent' => 'VirabotUpdate/5.9.4',
         'X-GitHub-Api-Version' => '2022-11-28',
     ];
     $listUrl = 'https://api.github.com/repos/' . VB_UPDATE_REPO . '/releases?per_page=20';
@@ -127,7 +127,7 @@ function vb_update_download_asset(string $root, string $apiUrl, int $now): array
 {
     $headers = [
         'Accept' => 'application/octet-stream',
-        'User-Agent' => 'VirabotUpdate/5.9.3',
+        'User-Agent' => 'VirabotUpdate/5.9.4',
     ];
     $first = vb_update_http('GET', $apiUrl, $headers, 30, ['api.github.com']);
     vb_update_note_rate($root, $first['headers'] ?? [], $now);
@@ -140,7 +140,7 @@ function vb_update_download_asset(string $root, string $apiUrl, int $now): array
         $host = strtolower((string) parse_url($location, PHP_URL_HOST));
         $second = vb_update_http('GET', $location, [
             'Accept' => 'application/octet-stream',
-            'User-Agent' => 'VirabotUpdate/5.9.3',
+            'User-Agent' => 'VirabotUpdate/5.9.4',
         ], 180, [$host]);
         if ((int) ($second['status'] ?? 0) !== 200 || (string) ($second['body'] ?? '') === '') {
             return ['ok' => false, 'error' => 'download'];
@@ -192,7 +192,7 @@ function vb_update_availability(string $root, ?int $now = null): array
             'state' => 'available',
             'local' => $local,
             'remote' => $remote,
-            'message' => "نسخهٔ تازهٔ ویرابات آماده است: {$remote}\nنسخهٔ نصب‌شده: {$local}\nجمع‌بررسی SHA-256 کنار بسته است و امضای ناشر نیست.\nدکمه فقط درخواست را در صف می‌گذارد.",
+            'message' => "نسخهٔ تازهٔ ویرابات آماده است: {$remote}\nنسخهٔ نصب‌شده: {$local}\nجمع‌بررسی SHA-256 کنار بسته است و امضای ناشر نیست.\nمدیر اصلی می‌تواند نصب را تأیید کند؛ کارگر زمان‌بندی‌شده آن را از صف انجام می‌دهد.",
             'error' => '',
         ];
     }
@@ -301,7 +301,10 @@ function vb_update_enqueue(string $root, array $admin, string $version, int $now
         if (empty($check['ok'])) {
             return $check;
         }
-        file_put_contents($dir . '/pending/' . $id . '.json', json_encode($job), LOCK_EX);
+        $json = json_encode($job);
+        if (!is_string($json) || file_put_contents($dir . '/pending/' . $id . '.json', $json, LOCK_EX) !== strlen($json)) {
+            return ['ok' => false, 'error' => 'storage'];
+        }
         vb_update_write_status($root, 'queued', $version, 'queued', false);
         return ['ok' => true, 'error' => ''];
     } finally {
@@ -339,19 +342,19 @@ function vb_update_status_text(string $root): string
     }
     $state = (string) ($data['state'] ?? '');
     if ($state === 'queued') {
-        return 'درخواست در صف است و هنوز نصب نشده.';
+        return '⏳ درخواست در صف نصب است.';
     }
     if ($state === 'running') {
-        return 'کارگر ریشه در حال نصب است.';
+        return '⚙️ نصب خودکار در حال انجام است. لطفاً منتظر بمانید.';
     }
     if ($state === 'applied') {
-        return 'آخرین نصب صف‌شده تمام شده است.';
+        return '✅ آخرین نصب صف‌شده با موفقیت تمام شد: ' . htmlspecialchars((string) ($data['version'] ?? ''), ENT_QUOTES, 'UTF-8');
     }
     if ($state === 'failed' && !empty($data['rolled_back'])) {
-        return 'آخرین به‌روزرسانی ناموفق بود و فایل‌های کد از آرشیو برگشت. پایگاه داده خودکار برنگشته است.';
+        return '❌ نصب ناموفق بود؛ فایل‌های برنامه از بکاپ برگشتند. پایگاه داده خودکار برنگشته است.';
     }
     if ($state === 'failed') {
-        return 'آخرین به‌روزرسانی ناموفق بود و برگشت کامل تأیید نشد. موفقیت ثبت نشده. آرشیو کد در بکاپ ریشه است.';
+        return '❌ نصب ناموفق بود؛ موفقیت ثبت نشده است. در صورت نیاز بکاپ خصوصی و وضعیت به‌روزرسانی را بررسی کنید.';
     }
     return '';
 }
@@ -362,12 +365,44 @@ function vb_update_admin_banner_text(string $root): string
     return ($info['state'] ?? '') === 'available' ? (string) $info['message'] : '';
 }
 
+/** Root installer publishes only this fixed non-secret path marker. */
+function vb_update_worker_registered(string $root): bool
+{
+    $real = realpath($root);
+    if ($real === false) {
+        return false;
+    }
+    $marker = '/etc/virabot-auto-update/targets/' . substr(hash('sha256', $real), 0, 24) . '.path';
+    return is_file($marker) && !is_link($marker) && fileowner($marker) === 0
+        && (fileperms($marker) & 0022) === 0 && trim((string) file_get_contents($marker)) === $real;
+}
+
+function vb_update_refresh_kb(array $rows = []): string
+{
+    $rows[] = [['text' => '🔄 تازه‌سازی وضعیت', 'callback_data' => 'vbup_ask']];
+    return json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE);
+}
+
+function vb_update_queued_message(string $version, bool $automatic): string
+{
+    $msg = '⏳ درخواست به‌روزرسانی به نسخهٔ ' . htmlspecialchars($version, ENT_QUOTES, 'UTF-8') . " در صف قرار گرفت.";
+    return $msg . ($automatic
+        ? "\nنصب خودکار در نوبت بعدی کارگر (معمولاً حدود یک دقیقه) آغاز می‌شود. برای مشاهده نتیجه، وضعیت را تازه کنید."
+        : "\nراه‌اندازی کارگر خودکار هنوز لازم است؛ یک بار روی سرور <code>sudo virabot update-bootstrap</code> را اجرا کنید.");
+}
+
+function vb_update_active_queue(string $root): bool
+{
+    $dir = vb_update_storage($root) . '/update-queue/';
+    return (glob($dir . 'pending/*.json') ?: []) !== [] || (glob($dir . 'running/*.json') ?: []) !== [];
+}
+
 function vb_update_admin_handle(): bool
 {
     if (!function_exists('sendmessage')) {
         return false;
     }
-    global $text, $datain, $from_id, $adminrulecheck, $admin_ids, $message_id;
+    global $text, $datain, $from_id, $adminrulecheck, $admin_ids, $message_id, $callback_query_id;
     $label = vb_update_button_label();
     $data = (string) ($datain ?? '');
     $isCallback = $data === 'vbup_ask' || str_starts_with($data, 'vbup_go_');
@@ -395,18 +430,33 @@ function vb_update_admin_handle(): bool
     }
     $now = time();
     if ($data === 'vbup_ask' || ($text ?? '') === $label) {
-        $info = vb_update_availability($root, $now);
-        $kb = null;
-        if ($info['state'] === 'available') {
-            $nonce = vb_update_issue_nonce($root, (string) $from_id, $info['remote'], $now);
-            if (!empty($nonce['ok'])) {
-                $kb = json_encode(['inline_keyboard' => [[
-                    ['text' => 'نصب نسخهٔ ' . $info['remote'], 'callback_data' => 'vbup_go_' . $nonce['id']],
-                ]]], JSON_UNESCAPED_UNICODE);
+        if ($data === 'vbup_ask' && !empty($callback_query_id) && function_exists('telegram')) {
+            telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        }
+        $rows = [];
+        $extra = vb_update_status_text($root);
+        if (vb_update_active_queue($root)) {
+            $msg = 'نسخهٔ نصب‌شده: ' . htmlspecialchars(vb_update_local_version($root), ENT_QUOTES, 'UTF-8')
+                . "\n\n" . ($extra !== '' ? $extra : 'درخواست نصب ثبت شده است.');
+        } else {
+            $info = vb_update_availability($root, $now);
+            $msg = $info['message'] . ($extra !== '' ? "\n\n" . $extra : '');
+            if ($info['state'] === 'available') {
+                $nonce = vb_update_issue_nonce($root, (string) $from_id, $info['remote'], $now);
+                if (!empty($nonce['ok'])) {
+                    $rows[] = [['text' => 'نصب نسخهٔ ' . $info['remote'], 'callback_data' => 'vbup_go_' . $nonce['id']]];
+                }
             }
         }
-        $extra = vb_update_status_text($root);
-        sendmessage($from_id, $info['message'] . ($extra !== '' ? "\n\n" . $extra : ''), $kb, 'HTML');
+        if (!vb_update_worker_registered($root)) {
+            $msg .= "\n\nراه‌اندازی کارگر خودکار روی سرور لازم است (فقط یک بار): <code>sudo virabot update-bootstrap</code>";
+        }
+        $kb = vb_update_refresh_kb($rows);
+        if ($data === 'vbup_ask' && function_exists('Editmessagetext') && !empty($message_id)) {
+            Editmessagetext($from_id, $message_id, $msg, $kb, 'HTML');
+        } else {
+            sendmessage($from_id, $msg, $kb, 'HTML');
+        }
         return true;
     }
     if (preg_match('/^vbup_go_([a-f0-9]{16})$/', $data, $m)) {
@@ -429,17 +479,20 @@ function vb_update_admin_handle(): bool
             return true;
         }
         $queued = vb_update_enqueue($root, $admin, (string) $used['version'], $now);
+        if (!empty($callback_query_id) && function_exists('telegram')) {
+            telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
+        }
         if (!empty($queued['ok'])) {
-            $msg = 'درخواست به‌روزرسانی به نسخهٔ ' . $used['version'] . " در صف قرار گرفت.\nنصب وقتی انجام می‌شود که کارگر ریشه اجرا شود:\n<code>sudo virabot update-worker</code>";
+            $msg = vb_update_queued_message((string) $used['version'], vb_update_worker_registered($root));
         } elseif (($queued['error'] ?? '') === 'busy') {
             $msg = 'یک به‌روزرسانی در صف یا در حال اجراست.';
         } else {
             $msg = 'صف ساخته نشد و هیچ نصبی انجام نشد.';
         }
         if (function_exists('Editmessagetext') && !empty($message_id)) {
-            Editmessagetext($from_id, $message_id, $msg, json_encode(['inline_keyboard' => []]), 'HTML');
+            Editmessagetext($from_id, $message_id, $msg, vb_update_refresh_kb(), 'HTML');
         } else {
-            sendmessage($from_id, $msg, null, 'HTML');
+            sendmessage($from_id, $msg, vb_update_refresh_kb(), 'HTML');
         }
         return true;
     }
