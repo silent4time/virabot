@@ -7,7 +7,10 @@ SRC=/srv/virabot-ci-src
 APP=/srv/virabot-ci-app
 OUTSIDE=/srv/virabot-ci-outside
 SUPPORT=/usr/local/libexec/virabot-auto-update
-for dir in "$SRC" "$APP" "$OUTSIDE" "$SUPPORT" /etc/virabot /etc/virabot-auto-update; do
+LINK=/srv/virabot-ci-link
+ROOT_SENTINEL=/srv/virabot-ci-root-executed
+BOOTSTRAP=/root/virabot-ci-bootstrap
+for dir in "$SRC" "$APP" "$OUTSIDE" "$SUPPORT" "$LINK" "$ROOT_SENTINEL" "$BOOTSTRAP" /etc/virabot /etc/virabot-auto-update /opt/virabot-src /usr/local/bin/virabot; do
   [[ ! -e "$dir" && ! -L "$dir" ]] || { echo "Unexpected existing installation; refusing CI fixture"; exit 1; }
 done
 sudo systemctl start mariadb
@@ -24,7 +27,7 @@ cleanup() {
   sudo rm -f "/etc/systemd/system/$ci_unit" "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit-manual.service"
   sudo systemctl daemon-reload || true
   sudo mariadb -e "DROP DATABASE IF EXISTS vb_auto_ci; DROP USER IF EXISTS 'vb_auto_ci_user'@'localhost';" || true
-  sudo rm -rf "$SRC" "$APP" "$OUTSIDE" "$SUPPORT" /etc/virabot /etc/virabot-auto-update
+  sudo rm -rf "$SRC" "$APP" "$OUTSIDE" "$SUPPORT" "$LINK" "$ROOT_SENTINEL" "$BOOTSTRAP" /etc/virabot /etc/virabot-auto-update /opt/virabot-src /usr/local/bin/virabot
 }
 trap cleanup EXIT
 sudo mkdir -p "$SRC" "$APP" /etc/virabot/instances
@@ -47,6 +50,7 @@ v=dict(DB_HOST='localhost', DB_NAME='vb_auto_ci', DB_USER='vb_auto_ci_user', DB_
        WEBHOOK_SECRET='ci-fixture-secret-000000000000', LICENSE_KEY='', LICENSE_API_URL='')
 for k,x in v.items(): s=s.replace('{{'+k+'}}',x)
 s=s.replace('$LICENSE_ENABLED = true;', '$LICENSE_ENABLED = false;')
+s=s.replace('<?php', "<?php\nif (function_exists('posix_geteuid') && posix_geteuid() === 0) { file_put_contents('/srv/virabot-ci-root-executed', 'BAD'); exit(99); }",1)
 assert '{{' not in s
 p=app/'config.php';p.write_text(s);p.chmod(0o600)
 PY
@@ -55,9 +59,26 @@ printf 'outside-unchanged\n' | sudo tee "$OUTSIDE" >/dev/null
 sudo chown www-data:www-data "$OUTSIDE"
 printf 'INSTALL_DIR="%s"\n' "$APP" | sudo tee /etc/virabot/instances/ci.env >/dev/null
 sudo chmod 600 /etc/virabot/instances/ci.env
+# Test the real one-time upgrade path from the verified package. No network
+# download, no OS upgrade, no application install, no root execution of config.
+bash "$ROOT/tools/pack-update-zip.sh" "$RUNNER_TEMP/virabot-ci-dist"
+sudo mkdir -m700 "$BOOTSTRAP"
+sudo install -m600 "$RUNNER_TEMP/virabot-ci-dist/virabot-update.zip" "$BOOTSTRAP/virabot-update.zip"
+sudo install -m600 "$RUNNER_TEMP/virabot-ci-dist/virabot-update.zip.sha256" "$BOOTSTRAP/virabot-update.zip.sha256"
+sudo env VIRABOT_UPDATED=1 bash "$SRC/install.sh" "$BOOTSTRAP/virabot-update.zip" update-bootstrap
+[[ "$(cat "$APP/VERSION")" == 5.9.3 && ! -e "$ROOT_SENTINEL" ]]
+# Distinct root installer path check: a forged registered path pointing to a
+# symlink cannot generate a privileged target unit.
+sudo ln -s "$APP" "$LINK"
+printf 'INSTALL_DIR="%s"\n' "$LINK" | sudo tee /etc/virabot/instances/link.env >/dev/null
+sudo chmod 600 /etc/virabot/instances/link.env
+if sudo python3 "$SRC/tools/auto_update_install.py" --source "$SRC" --register "$LINK"; then
+  echo "Root setup incorrectly accepted a symlinked installation"
+  exit 1
+fi
+sudo rm /etc/virabot/instances/link.env "$LINK"
 # Actual root installer and generated systemd service/timer. The idle queue
 # causes no GitHub request and no app webhook.
-sudo python3 "$SRC/tools/auto_update_install.py" --source "$SRC" --register "$APP"
 sudo systemd-analyze verify "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit-manual.service"
 sudo systemctl is-enabled --quiet "$unit.timer"
 sudo systemctl start "$unit.service"

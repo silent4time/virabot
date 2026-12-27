@@ -1987,7 +1987,11 @@ main() {
   fi
   need_root
   _bootstrap_source
-  _reexec_if_piped "$@"
+  # Direct commands, including the one-time bootstrap, are non-interactive.
+  # Re-execution for terminal input is only needed for the menu.
+  if [[ $# -eq 0 ]]; then
+    _reexec_if_piped "$@"
+  fi
 
   # Direct arguments (non-interactive flags still work after re-exec)
   case "${1:-}" in
