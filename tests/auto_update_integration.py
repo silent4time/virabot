@@ -91,12 +91,11 @@ def prepare_schema(app, source):
             tree.close()
     script = app / "table.php"
     actual = script.read_text()
-    old = '''    telegram('setwebhook', [
-        'url' => "https://$domainhosts/index.php"
-    ]);'''
-    assert old in actual
     try:
-        script.write_text(actual.replace(old, '    echo "CI_BASELINE_READY\\n";'))
+        # The fixture is Bale-only with a deliberately invalid fake token.
+        # Normal table initialization does not register a disabled Telegram
+        # webhook. External IP is denied and curl_exec is disabled as well.
+        script.write_text(actual + '\necho "CI_BASELINE_READY\\n";\n')
         env = dict(os.environ)
         env.pop("VIRABOT_AUTO_UPDATE", None)
         output = php(app, "-d", "disable_functions=curl_exec", str(script), env=env)

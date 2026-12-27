@@ -1,4 +1,9 @@
 <?php
+// CLI schema maintenance is not an inbound Telegram/Bale update. In a
+// Bale-only installation the default Telegram transport may be disabled.
+if (PHP_SAPI === 'cli' && !defined('VIRABOT_SCHEMA_MIGRATION')) {
+    define('VIRABOT_SCHEMA_MIGRATION', true);
+}
 require_once 'function.php';
 require_once 'config.php';
 require_once 'botapi.php';
@@ -1434,7 +1439,7 @@ if ($vbStrictMigration) {
     // The worker checks both enabled webhooks separately, including their
     // existing secret. Do not register an unprotected webhook here.
     echo "\nVIRABOT_MIGRATION_OK\n";
-} else {
+} elseif (!empty($ENABLE_TELEGRAM)) {
     telegram('setwebhook', [
         'url' => "https://$domainhosts/index.php"
     ]);

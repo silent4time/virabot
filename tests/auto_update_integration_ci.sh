@@ -35,15 +35,15 @@ sudo chmod -R go-w "$SRC"
 sudo cp -r "$SRC/base/." "$APP/"
 sudo cp "$SRC/patch/update_channel.php" "$APP/update_channel.php"
 printf '5.9.3\n' | sudo tee "$APP/VERSION" >/dev/null
-# All messaging platforms disabled in the synthetic config.
+# Bale-only fixture (fake disabled token; external calls never permitted).
 sudo python3 - "$SRC" "$APP" "$pass" <<'PY'
 import pathlib,sys
 src,app,pw=pathlib.Path(sys.argv[1]),pathlib.Path(sys.argv[2]),sys.argv[3]
 s=(src/'patch/config.template.php').read_text()
 v=dict(DB_HOST='localhost', DB_NAME='vb_auto_ci', DB_USER='vb_auto_ci_user', DB_PASS=pw,
        TELEGRAM_TOKEN='disabled', ADMIN_ID='1234', DOMAIN='ci-fixture.invalid',
-       TELEGRAM_USERNAME='disabled', ENABLE_TELEGRAM='false', ENABLE_BALE='false',
-       BALE_TOKEN='disabled', BALE_ADMIN_ID='', BALE_REPORT_GROUP_ID='', BALE_PROVIDER_TOKEN='',
+       TELEGRAM_USERNAME='disabled', ENABLE_TELEGRAM='false', ENABLE_BALE='true',
+       BALE_TOKEN='disabled', BALE_ADMIN_ID='4321', BALE_REPORT_GROUP_ID='', BALE_PROVIDER_TOKEN='',
        WEBHOOK_SECRET='ci-fixture-secret-000000000000', LICENSE_KEY='', LICENSE_API_URL='')
 for k,x in v.items(): s=s.replace('{{'+k+'}}',x)
 s=s.replace('$LICENSE_ENABLED = true;', '$LICENSE_ENABLED = false;')
