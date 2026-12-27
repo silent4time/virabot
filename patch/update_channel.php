@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/update_protocol.php';
+require_once __DIR__ . '/update_progress.php';
 
 function vb_update_button_label(): string
 {
@@ -67,7 +68,7 @@ function vb_update_fetch_release(string $root, int $now): array
     }
     $headers = [
         'Accept' => 'application/vnd.github+json',
-        'User-Agent' => 'VirabotUpdate/5.9.4',
+        'User-Agent' => 'VirabotUpdate/5.9.5',
         'X-GitHub-Api-Version' => '2022-11-28',
     ];
     $listUrl = 'https://api.github.com/repos/' . VB_UPDATE_REPO . '/releases?per_page=20';
@@ -127,7 +128,7 @@ function vb_update_download_asset(string $root, string $apiUrl, int $now): array
 {
     $headers = [
         'Accept' => 'application/octet-stream',
-        'User-Agent' => 'VirabotUpdate/5.9.4',
+        'User-Agent' => 'VirabotUpdate/5.9.5',
     ];
     $first = vb_update_http('GET', $apiUrl, $headers, 30, ['api.github.com']);
     vb_update_note_rate($root, $first['headers'] ?? [], $now);
@@ -140,7 +141,7 @@ function vb_update_download_asset(string $root, string $apiUrl, int $now): array
         $host = strtolower((string) parse_url($location, PHP_URL_HOST));
         $second = vb_update_http('GET', $location, [
             'Accept' => 'application/octet-stream',
-            'User-Agent' => 'VirabotUpdate/5.9.4',
+            'User-Agent' => 'VirabotUpdate/5.9.5',
         ], 180, [$host]);
         if ((int) ($second['status'] ?? 0) !== 200 || (string) ($second['body'] ?? '') === '') {
             return ['ok' => false, 'error' => 'download'];
@@ -154,7 +155,7 @@ function vb_update_download_asset(string $root, string $apiUrl, int $now): array
 }
 
 /** @return array{state:string,local:string,remote:string,message:string,error:string} */
-function vb_update_availability(string $root, ?int $now = null): array
+function vb_update_availability(string $root, ?int $now = null, bool $explicit = false): array
 {
     $now = $now ?? time();
     $local = vb_update_local_version($root);
@@ -166,7 +167,8 @@ function vb_update_availability(string $root, ?int $now = null): array
             $cache = $decoded;
         }
     }
-    if (!is_array($cache) || !vb_update_cache_fresh($cache, $now)) {
+    if (!is_array($cache) || !vb_update_cache_fresh($cache, $now)
+        || ($explicit && ($now - (int) ($cache['cached_at'] ?? 0)) >= 120 && !vb_update_rate_blocked($root, $now))) {
         $cache = vb_update_fetch_release($root, $now);
         @file_put_contents($cacheFile, json_encode([
             'ok' => !empty($cache['ok']),
@@ -256,7 +258,7 @@ function vb_update_consume_nonce(string $root, string $id, int $now): array
     }
 }
 
-function vb_update_enqueue(string $root, array $admin, string $version, int $now): array
+function vb_update_enqueue(string $root, array $admin, string $version, int $now, ?array $context = null, ?callable $beforePublish = null): array
 {
     $gate = vb_update_action_allowed($admin, [
         'admin' => (string) $admin['from_id'],
@@ -301,11 +303,31 @@ function vb_update_enqueue(string $root, array $admin, string $version, int $now
         if (empty($check['ok'])) {
             return $check;
         }
+        // Keep original queue protocol byte-compatible with 5.9.4 worker.
+        // The optional subscription is established before publication; never
+        // accept a destination from arbitrary HTTP input outside the owner handler.
+        $meta = $dir . '/progress-' . $id . '.json';
+        if ($context !== null && ($context['admin_id'] ?? '') === $job['admin_id']) {
+            $record = json_encode(['job_id' => $id, 'version' => $version] + $context);
+            if (!is_string($record) || file_put_contents($meta, $record, LOCK_EX) !== strlen($record)) {
+                @unlink($meta);
+                $context = null;
+            } else {
+                @chmod($meta, 0600);
+            }
+        }
+        if ($beforePublish !== null) {
+            try { $beforePublish(); } catch (Throwable) { /* status remains refreshable */ }
+        }
         $json = json_encode($job);
-        if (!is_string($json) || file_put_contents($dir . '/pending/' . $id . '.json', $json, LOCK_EX) !== strlen($json)) {
+        $temp = $dir . '/.pending-' . $id;
+        vb_update_write_status($root, 'queued', $version, 'queued', false);
+        if (!is_string($json) || file_put_contents($temp, $json, LOCK_EX) !== strlen($json)
+            || !@rename($temp, $dir . '/pending/' . $id . '.json')) {
+            @unlink($temp); @unlink($meta);
+            vb_update_write_status($root, 'failed', $version, 'storage', false);
             return ['ok' => false, 'error' => 'storage'];
         }
-        vb_update_write_status($root, 'queued', $version, 'queued', false);
         return ['ok' => true, 'error' => ''];
     } finally {
         flock($lock, LOCK_UN);
@@ -340,23 +362,7 @@ function vb_update_status_text(string $root): string
     if (!is_array($data)) {
         return '';
     }
-    $state = (string) ($data['state'] ?? '');
-    if ($state === 'queued') {
-        return '⏳ درخواست در صف نصب است.';
-    }
-    if ($state === 'running') {
-        return '⚙️ نصب خودکار در حال انجام است. لطفاً منتظر بمانید.';
-    }
-    if ($state === 'applied') {
-        return '✅ آخرین نصب صف‌شده با موفقیت تمام شد: ' . htmlspecialchars((string) ($data['version'] ?? ''), ENT_QUOTES, 'UTF-8');
-    }
-    if ($state === 'failed' && !empty($data['rolled_back'])) {
-        return '❌ نصب ناموفق بود؛ فایل‌های برنامه از بکاپ برگشتند. پایگاه داده خودکار برنگشته است.';
-    }
-    if ($state === 'failed') {
-        return '❌ نصب ناموفق بود؛ موفقیت ثبت نشده است. در صورت نیاز بکاپ خصوصی و وضعیت به‌روزرسانی را بررسی کنید.';
-    }
-    return '';
+    return vb_update_progress_text($data);
 }
 
 function vb_update_admin_banner_text(string $root): string
@@ -366,28 +372,30 @@ function vb_update_admin_banner_text(string $root): string
 }
 
 /** Root installer publishes only this fixed non-secret path marker. */
-function vb_update_worker_registered(string $root): bool
+function vb_update_worker_registered(string $root, bool $instant = false): bool
 {
     $real = realpath($root);
     if ($real === false) {
         return false;
     }
-    $marker = '/etc/virabot-auto-update/targets/' . substr(hash('sha256', $real), 0, 24) . '.path';
+    $marker = '/etc/virabot-auto-update/targets/' . substr(hash('sha256', $real), 0, 24) . ($instant ? '.progress' : '.path');
     return is_file($marker) && !is_link($marker) && fileowner($marker) === 0
         && (fileperms($marker) & 0022) === 0 && trim((string) file_get_contents($marker)) === $real;
 }
 
-function vb_update_refresh_kb(array $rows = []): string
+function vb_update_refresh_kb(array $rows = [], bool $active = false): string
 {
-    $rows[] = [['text' => '🔄 تازه‌سازی وضعیت', 'callback_data' => 'vbup_ask']];
+    $rows[] = [['text' => '🔄 تازه‌سازی وضعیت', 'callback_data' => $active ? 'vbup_status' : 'vbup_ask']];
     return json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE);
 }
 
-function vb_update_queued_message(string $version, bool $automatic): string
+function vb_update_queued_message(string $version, bool $automatic, bool $instant = false): string
 {
-    $msg = '⏳ درخواست به‌روزرسانی به نسخهٔ ' . htmlspecialchars($version, ENT_QUOTES, 'UTF-8') . " در صف قرار گرفت.";
+    $msg = vb_update_progress_text(['state' => 'queued', 'version' => $version, 'detail' => 'queued']);
     return $msg . ($automatic
-        ? "\nنصب خودکار در نوبت بعدی کارگر (معمولاً حدود یک دقیقه) آغاز می‌شود. برای مشاهده نتیجه، وضعیت را تازه کنید."
+        ? ($instant
+            ? "\nشروع خودکار پس از ثبت درخواست؛ همین پیام به‌روز می‌شود."
+            : "\nکارگر قبلی معمولاً تا یک دقیقه شروع می‌کند؛ وضعیت واقعی نصب قابل تازه‌سازی است.")
         : "\nراه‌اندازی کارگر خودکار هنوز لازم است؛ یک بار روی سرور <code>sudo virabot update-bootstrap</code> را اجرا کنید.");
 }
 
@@ -402,10 +410,10 @@ function vb_update_admin_handle(): bool
     if (!function_exists('sendmessage')) {
         return false;
     }
-    global $text, $datain, $from_id, $adminrulecheck, $admin_ids, $message_id, $callback_query_id;
+    global $text, $datain, $from_id, $adminrulecheck, $admin_ids, $message_id, $callback_query_id, $update, $CURRENT_PLATFORM;
     $label = vb_update_button_label();
     $data = (string) ($datain ?? '');
-    $isCallback = $data === 'vbup_ask' || str_starts_with($data, 'vbup_go_');
+    $isCallback = in_array($data, ['vbup_ask', 'vbup_status'], true) || str_starts_with($data, 'vbup_go_');
     if (($text ?? '') !== $label && !$isCallback) {
         return false;
     }
@@ -429,17 +437,17 @@ function vb_update_admin_handle(): bool
         return true;
     }
     $now = time();
-    if ($data === 'vbup_ask' || ($text ?? '') === $label) {
-        if ($data === 'vbup_ask' && !empty($callback_query_id) && function_exists('telegram')) {
+    if (in_array($data, ['vbup_ask', 'vbup_status'], true) || ($text ?? '') === $label) {
+        if ($isCallback && !empty($callback_query_id) && function_exists('telegram')) {
             telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
         }
         $rows = [];
         $extra = vb_update_status_text($root);
-        if (vb_update_active_queue($root)) {
+        if ($data === 'vbup_status' || vb_update_active_queue($root)) {
             $msg = 'نسخهٔ نصب‌شده: ' . htmlspecialchars(vb_update_local_version($root), ENT_QUOTES, 'UTF-8')
                 . "\n\n" . ($extra !== '' ? $extra : 'درخواست نصب ثبت شده است.');
         } else {
-            $info = vb_update_availability($root, $now);
+            $info = vb_update_availability($root, $now, true);
             $msg = $info['message'] . ($extra !== '' ? "\n\n" . $extra : '');
             if ($info['state'] === 'available') {
                 $nonce = vb_update_issue_nonce($root, (string) $from_id, $info['remote'], $now);
@@ -449,10 +457,13 @@ function vb_update_admin_handle(): bool
             }
         }
         if (!vb_update_worker_registered($root)) {
-            $msg .= "\n\nراه‌اندازی کارگر خودکار روی سرور لازم است (فقط یک بار): <code>sudo virabot update-bootstrap</code>";
+            $msg .= "\n\nراه‌اندازی کارگر خودکار روی سرور لازم است (فقط یک بار): دستور ثابت یادداشت انتشار رسمی را اجرا کنید.";
+        } elseif (!vb_update_worker_registered($root, true)) {
+            $msg .= "\n\nکارگر زمان‌بندی قبلی فعال است. برای آغاز آنی و ویرایش خودکار پیام، ارتقای یک‌بارهٔ زیرساخت از یادداشت انتشار ۵.۹.۵ لازم است.";
         }
-        $kb = vb_update_refresh_kb($rows);
-        if ($data === 'vbup_ask' && function_exists('Editmessagetext') && !empty($message_id)) {
+        $active = vb_update_active_queue($root);
+        $kb = vb_update_refresh_kb($rows, $active);
+        if ($isCallback && function_exists('Editmessagetext') && !empty($message_id)) {
             Editmessagetext($from_id, $message_id, $msg, $kb, 'HTML');
         } else {
             sendmessage($from_id, $msg, $kb, 'HTML');
@@ -478,21 +489,33 @@ function vb_update_admin_handle(): bool
             }
             return true;
         }
-        $queued = vb_update_enqueue($root, $admin, (string) $used['version'], $now);
         if (!empty($callback_query_id) && function_exists('telegram')) {
             telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
         }
-        if (!empty($queued['ok'])) {
-            $msg = vb_update_queued_message((string) $used['version'], vb_update_worker_registered($root));
+        $version = (string) $used['version'];
+        $context = vb_update_progress_context($update['callback_query'] ?? [], (string) $from_id,
+            (string) ($CURRENT_PLATFORM ?? ''), defined('BALE_ID_OFFSET') ? BALE_ID_OFFSET : 9000000000000);
+        if ($context !== null && (string) $message_id !== $context['message_id']) $context = null;
+        $msg = vb_update_queued_message($version, vb_update_worker_registered($root), vb_update_worker_registered($root, true));
+        $queued = vb_update_enqueue($root, $admin, $version, $now, $context,
+            static function () use ($context, $from_id, $message_id, $msg) {
+                if ($context !== null && function_exists('Editmessagetext') && !empty($message_id)) {
+                    Editmessagetext($from_id, $message_id, $msg, vb_update_refresh_kb([], true), 'HTML');
+                }
+            });
+        if (!empty($queued['ok']) && $context !== null) {
+            return true; // No second edit can race the worker's first real stage.
+        } elseif (!empty($queued['ok'])) {
+            $msg = vb_update_queued_message($version, vb_update_worker_registered($root), vb_update_worker_registered($root, true));
         } elseif (($queued['error'] ?? '') === 'busy') {
             $msg = 'یک به‌روزرسانی در صف یا در حال اجراست.';
         } else {
             $msg = 'صف ساخته نشد و هیچ نصبی انجام نشد.';
         }
         if (function_exists('Editmessagetext') && !empty($message_id)) {
-            Editmessagetext($from_id, $message_id, $msg, vb_update_refresh_kb(), 'HTML');
+            Editmessagetext($from_id, $message_id, $msg, vb_update_refresh_kb([], !empty($queued['ok'])), 'HTML');
         } else {
-            sendmessage($from_id, $msg, vb_update_refresh_kb(), 'HTML');
+            sendmessage($from_id, $msg, vb_update_refresh_kb([], !empty($queued['ok'])), 'HTML');
         }
         return true;
     }

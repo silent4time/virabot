@@ -138,12 +138,17 @@ def main():
         return result
 
     def package_get(work, installed, expected):
-        assert installed == "5.9.3" and expected == "5.9.4"
+        assert installed == "5.9.3" and expected == "5.9.5"
         return args.source
 
     job_id = "e" * 32
-    enqueue(args.app, "5.9.4", job_id)
-    result = worker.process(args.app, package_get=package_get, php_run=run_with_stub)
+    enqueue(args.app, "5.9.5", job_id)
+    phases = []
+    def monitor(tree, job, status):
+        assert json.loads((args.app / "storage/update-status.json").read_text()) == status
+        phases.append(status["detail"])
+    result = worker.process(args.app, package_get=package_get, php_run=run_with_stub, notify=monitor)
+    assert phases == ["download", "staging", "backup", "install", "migration", "webhook", "applied"], phases
     status = json.loads((args.app / "storage/update-status.json").read_text())
     if result != 0:
         for log in sorted(args.app.glob("error_log*")):
@@ -151,7 +156,7 @@ def main():
                 print(str(log.name) + ": " + log.read_text(errors="replace")[-2000:], flush=True)
         raise AssertionError("real MariaDB migration/dump failed: " + str(status))
     assert status["state"] == "applied" and test_calls == ["real-migration", "webhook-stub"]
-    assert (args.app / "VERSION").read_text().strip() == "5.9.4"
+    assert (args.app / "VERSION").read_text().strip() == "5.9.5"
     assert (args.app / "config.php").read_bytes() == config_before
     db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
     dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"
@@ -165,8 +170,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="virabot-ci-next-") as directory:
         pkg = Path(directory) / "release"
         shutil.copytree(args.source, pkg)
-        (pkg / "VERSION").write_text("5.9.5\n")
-        (pkg / "patch/VERSION").write_text("5.9.5\n")
+        (pkg / "VERSION").write_text("5.9.6\n")
+        (pkg / "patch/VERSION").write_text("5.9.6\n")
         index_before = (args.app / "index.php").read_bytes()
         with (pkg / "patch/index.php").open("a") as f:
             f.write("\n// CI future fixture\n")
@@ -174,11 +179,11 @@ def main():
             if script.name == "ensure_webhook_secret.php":
                 raise worker.UpdateError("webhook")
             return worker.run_php(app, script, args=args, marker=marker, timeout=timeout)
-        enqueue(args.app, "5.9.5", "f"*32)
+        enqueue(args.app, "5.9.6", "f"*32)
         result = worker.process(args.app, package_get=lambda *_:pkg, php_run=fail_webhook)
         status = json.loads((args.app / "storage/update-status.json").read_text())
         assert result == 1 and status["state"] == "failed" and status["rolled_back"] is True, status
-        assert (args.app / "VERSION").read_text().strip() == "5.9.4"
+        assert (args.app / "VERSION").read_text().strip() == "5.9.5"
         assert (args.app / "index.php").read_bytes() == index_before
         assert (args.app / "config.php").read_bytes() == config_before
         db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")

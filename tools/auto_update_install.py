@@ -17,7 +17,8 @@ TARGETS = Path("/etc/virabot-auto-update/targets")
 SYSTEMD = Path("/etc/systemd/system")
 STATE = Path("/etc/virabot")
 FILES = {"tools/auto_worker.py": "auto_worker.py", "tools/auto-worker-db.php": "auto-worker-db.php",
-         "patch/update_channel.php": "update_channel.php", "patch/update_protocol.php": "update_protocol.php"}
+         "patch/update_channel.php": "update_channel.php", "patch/update_protocol.php": "update_protocol.php",
+         "patch/update_progress.php": "update_progress.php", "tools/auto-worker-progress.php": "auto-worker-progress.php"}
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
 
 
@@ -104,7 +105,19 @@ Unit={prefix}.service
 [Install]
 WantedBy=timers.target
 """
-    return {prefix+".service": common, prefix+".timer": timer, prefix+"-manual.service": manual}
+    queue_path = f"""[Unit]
+Description=Start Virabot application update when a request arrives ({key})
+
+[Path]
+PathExistsGlob={path}/storage/update-queue/pending/*.json
+Unit={prefix}.service
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target
+"""
+    return {prefix+".service": common, prefix+".timer": timer, prefix+".path": queue_path, prefix+"-manual.service": manual}
 
 
 def write_root(path, data, mode=0o644):
@@ -160,13 +173,15 @@ def register(path):
         changed = write_root(SYSTEMD / name, data.encode()) or changed
     if changed:
         unitcmd("daemon-reload")
-    timer = next(n for n in units if n.endswith(".timer"))
-    if unitcmd("is-enabled", "--quiet", timer, check=False).returncode != 0:
-        unitcmd("enable", "--now", timer)
-    elif unitcmd("is-active", "--quiet", timer, check=False).returncode != 0:
-        unitcmd("start", timer)
+    for suffix in (".timer", ".path"):
+        unit = next(n for n in units if n.endswith(suffix))
+        if unitcmd("is-enabled", "--quiet", unit, check=False).returncode != 0:
+            unitcmd("enable", "--now", unit)
+        elif unitcmd("is-active", "--quiet", unit, check=False).returncode != 0:
+            unitcmd("start", unit)
     # Only announce automatic mode after the root timer is actually enabled.
     write_root(TARGETS / (ident(path) + ".path"), (str(path) + "\n").encode())
+    write_root(TARGETS / (ident(path) + ".progress"), (str(path) + "\n").encode())
     print("Automatic application updates enabled: " + str(path))
 
 
@@ -196,13 +211,15 @@ def paths_from_state():
 def unregister(path):
     validate_path_string(path)
     units = render_units(path)
-    timer = next(n for n in units if n.endswith(".timer"))
-    unitcmd("disable", "--now", timer, check=False)
+    for suffix in (".timer", ".path"):
+        unit = next(n for n in units if n.endswith(suffix))
+        unitcmd("disable", "--now", unit, check=False)
     for name in units:
         if name.endswith(".service"):
             unitcmd("stop", name, check=False)
         (SYSTEMD / name).unlink(missing_ok=True)
     (TARGETS / (ident(path) + ".path")).unlink(missing_ok=True)
+    (TARGETS / (ident(path) + ".progress")).unlink(missing_ok=True)
     unitcmd("daemon-reload")
 
 

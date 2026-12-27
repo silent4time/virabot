@@ -162,23 +162,52 @@ class SafeTree:
         with self.directory(rel, create=True) as fd:
             return sorted(os.listdir(fd))
 
-    def lock(self, rel):
+    def lock(self, rel, wait=0):
         with self.parent(rel, create=True) as (fd, name):
             lock = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=fd)
         if not stat.S_ISREG(os.fstat(lock).st_mode):
             os.close(lock)
             raise UpdateError("unsafe_file")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(lock)
-            return None
-        return lock
+        until = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return lock
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    os.close(lock)
+                    return None
+                time.sleep(0.1)
 
 
 def set_status(tree, state, ver="", detail="", rolled=False):
-    tree.write(STATUS, json.dumps(dict(state=state, version=ver, detail=detail,
-                      at=int(time.time()), rolled_back=bool(rolled))).encode(), 0o600)
+    status = dict(state=state, version=ver, detail=detail, at=int(time.time()), rolled_back=bool(rolled))
+    tree.write(STATUS, json.dumps(status).encode(), 0o600)
+    return status
+
+
+def notify_progress(tree, job, status):
+    """No arbitrary chat destination or message flood: one job-bound sidecar,
+    one edit per actual milestone, with a bounded owner recheck in PHP."""
+    try:
+        record = tree.optional(QUEUE + "/progress-" + job["id"] + ".json", MAX_JOB)
+        if record is None:
+            return
+        ctx = json.loads(record[0])
+        if (not isinstance(ctx, dict) or set(ctx) != {"job_id", "version", "admin_id", "platform", "message_id"}
+                or ctx["job_id"] != job["id"] or ctx["version"] != job["version"]
+                or ctx["admin_id"] != job["admin_id"] or ctx["platform"] not in ("telegram", "bale")
+                or not isinstance(ctx["message_id"], str) or not re.fullmatch(r"[1-9][0-9]{0,12}", ctx["message_id"])):
+            return
+        subprocess.run([PHP, "-d", "display_errors=0", str(SUPPORT / "auto-worker-progress.php"), str(tree.root)],
+                       input=json.dumps(dict(context=ctx, status=status)).encode(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+    except (OSError, ValueError, TypeError, KeyError, UpdateError, subprocess.TimeoutExpired):
+        pass # A failed edit must never abort an update.
+    finally:
+        if status["state"] in ("applied", "failed"):
+            with contextlib.suppress(OSError, UpdateError, KeyError):
+                tree.unlink(QUEUE + "/progress-" + job["id"] + ".json")
 
 
 def release_package(work, installed, expected):
@@ -349,17 +378,19 @@ def allowed_target(rel):
 
 
 def run_job(tree, installed, requested, job_id, package_get=release_package,
-            backup_db=database_backup, php_run=run_php):
+            backup_db=database_backup, php_run=run_php, progress=lambda stage: None):
     backup = "storage/update-backups/" + job_id
     manifest = {}
     try:
         with tempfile.TemporaryDirectory(prefix="virabot-auto-", dir="/tmp") as tmp:
             work = Path(tmp)
+            progress("download")
             package = package_get(work, installed, requested)
             if (package / "VERSION").read_text().strip() != requested or version(requested) <= version(installed):
                 raise UpdateError("version")
             if (package / "patch/VERSION").read_text().strip() != requested:
                 raise UpdateError("version")
+            progress("staging")
             plan = stage_plan(package, work)
             # Lint all PHP from the trusted release BEFORE touching the installed tree.
             for rel, src in plan.items():
@@ -370,6 +401,7 @@ def run_job(tree, installed, requested, job_id, package_get=release_package,
                                             stderr=subprocess.DEVNULL, timeout=20)
                     if result.returncode:
                         raise UpdateError("lint")
+            progress("backup")
             for rel in sorted(plan):
                 old = tree.optional(rel)
                 manifest[rel] = old[1] if old is not None else None
@@ -380,10 +412,13 @@ def run_job(tree, installed, requested, job_id, package_get=release_package,
             tree.write(backup + "/rollback.json", json.dumps(manifest).encode(), 0o600)
             # A persisted journal precedes all code writes. VERSION is the commit
             # marker and is changed only after migrations + webhook checks pass.
+            progress("install")
             for rel, src in plan.items():
                 if rel != "VERSION":
                     tree.write(rel, src.read_bytes(), manifest[rel] if manifest[rel] is not None else 0o644)
+            progress("migration")
             php_run(tree.root, tree.root / "table.php", marker=b"VIRABOT_MIGRATION_OK", timeout=240)
+            progress("webhook")
             php_run(tree.root, tree.root / "ensure_webhook_secret.php", args=("--reregister",),
                     marker=b"VIRABOT_WEBHOOK_OK", timeout=90)
             tree.write("VERSION", plan["VERSION"].read_bytes(), manifest["VERSION"] or 0o644)
@@ -400,7 +435,7 @@ def run_job(tree, installed, requested, job_id, package_get=release_package,
         return "failed", detail, rolled
 
 
-def process(app, package_get=release_package, backup_db=database_backup, php_run=run_php, manual=False):
+def process(app, package_get=release_package, backup_db=database_backup, php_run=run_php, manual=False, notify=notify_progress):
     tree = SafeTree(app)
     lock = None
     try:
@@ -408,7 +443,7 @@ def process(app, package_get=release_package, backup_db=database_backup, php_run
             raise UpdateError("incomplete")
         # The app's Apache configuration enables .htaccess. Fail closed before
         # storing private backups if that storage protection is not present.
-        lock = tree.lock("storage/update.lock")
+        lock = tree.lock("storage/update.lock", wait=5)
         if lock is None:
             return 0
         guard = tree.optional("storage/.htaccess", 4096)
@@ -428,8 +463,13 @@ def process(app, package_get=release_package, backup_db=database_backup, php_run
                 job = json.loads(tree.read(running, MAX_JOB)[0])
                 requested = job.get("version", "") if isinstance(job, dict) else ""
                 version(requested)
+                # Validate the original protocol and binding before any notice;
+                # recovered installed version may already equal the requested one.
+                if set(job) != JOB_KEYS or job["id"] + ".json" != name or job["action"] != "apply_release":
+                    job = None
             except (OSError, ValueError, UnicodeError, UpdateError):
                 requested = ""
+                job = None
             backup = "storage/update-backups/" + name.removesuffix(".json")
             journal = tree.optional(backup + "/rollback.json", MAX_FILE)
             rolled = False
@@ -445,9 +485,15 @@ def process(app, package_get=release_package, backup_db=database_backup, php_run
                 tree.unlink(backup + "/rollback.json")
             tree.move(running, QUEUE + "/done/" + name)
             if not journal and requested and requested == installed:
-                set_status(tree, "applied", requested, "applied")
+                status = set_status(tree, "applied", requested, "applied")
+                if job is not None:
+                    with contextlib.suppress(Exception):
+                        notify(tree, job, status)
             else:
-                set_status(tree, "failed", requested, "interrupted", rolled)
+                status = set_status(tree, "failed", requested, "interrupted", rolled)
+                if job is not None:
+                    with contextlib.suppress(Exception):
+                        notify(tree, job, status)
                 if not manual:
                     return 1
                 installed = tree.read("VERSION", 64)[0].decode().strip()
@@ -483,23 +529,38 @@ def process(app, package_get=release_package, backup_db=database_backup, php_run
                 return 0
             name = pending[0]
             path = QUEUE + "/pending/" + name
+            job = None
             try:
                 job = json.loads(tree.read(path, MAX_JOB)[0])
                 requested = validate_job(job, name, int(time.time()), installed)
             except (ValueError, UnicodeError, OSError, UpdateError) as exc:
                 tree.move(path, QUEUE + "/done/" + name)
-                set_status(tree, "failed", "", str(exc) if isinstance(exc, UpdateError) else "schema")
+                detail = str(exc) if isinstance(exc, UpdateError) else "schema"
+                requested = job.get("version", "") if isinstance(job, dict) else ""
+                if not isinstance(requested, str) or not VERSION_RE.fullmatch(requested):
+                    requested = ""
+                status = set_status(tree, "failed", requested, detail)
+                if isinstance(job, dict) and set(job) == JOB_KEYS and job.get("id") == name.removesuffix(".json"):
+                    with contextlib.suppress(Exception):
+                        notify(tree, job, status)
+                if detail == "version":
+                    tree.unlink("storage/update_release_cache.json")
                 return 1
             tree.move(path, QUEUE + "/running/" + name)
-            set_status(tree, "running", requested, "running")
+            def emit(stage):
+                status = set_status(tree, "running", requested, stage)
+                with contextlib.suppress(Exception):
+                    notify(tree, job, status)
             state, detail, rolled = run_job(tree, installed, requested, name.removesuffix(".json"),
-                                             getter, backup_db, php_run)
+                                             getter, backup_db, php_run, emit)
             # If rollback itself failed, leave journal and running job for
             # recovery, blocking another update over potentially mixed code.
             journal = tree.optional("storage/update-backups/" + name.removesuffix(".json") + "/rollback.json")
             if journal is None:
                 tree.move(QUEUE + "/running/" + name, QUEUE + "/done/" + name)
-            set_status(tree, state, requested, detail, rolled)
+            status = set_status(tree, state, requested, detail, rolled)
+            with contextlib.suppress(Exception):
+                notify(tree, job, status)
             if state == "failed" and detail == "version":
                 tree.unlink("storage/update_release_cache.json")
             if state == "applied":
