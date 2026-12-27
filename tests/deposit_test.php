@@ -1397,6 +1397,62 @@ $set('deposit_shadow', 'off');
 $pdo->exec('DELETE FROM deposit_invoice_amounts');
 $wipe();
 
+// ---------------------------------------------------------------- 22) per-card optional receiving account + IBAN
+$cards = vb_dep_cards($pdo);
+$a = $cards[0];
+$b = $cards[1];
+$aid = vb_dep_card_id((string) $a['cardnumber']);
+$bid = vb_dep_card_id((string) $b['cardnumber']);
+check(vb_dep_has_column($pdo, 'card_number', 'account_number') && vb_dep_has_column($pdo, 'card_number', 'iban'), 'legacy card migration adds both nullable columns');
+check(vb_dep_card_details($a) === ['account_number' => '', 'iban' => ''] && vb_dep_card_detail_text($a) === '' && vb_dep_card_detail_copy_rows($a) === [], 'legacy rows preserve unchanged card-only invoice');
+// artificial BBAN, computed check digits (not a live bank account).
+$bban = '0000000000000000000000';
+$mod = 0;
+foreach (str_split($bban . '182700') as $digit) {
+    $mod = ($mod * 10 + (int) $digit) % 97;
+}
+$iban = 'IR' . str_pad((string) (98 - $mod), 2, '0', STR_PAD_LEFT) . $bban;
+$badIban = substr($iban, 0, -1) . '1';
+check(vb_dep_normalize_card_detail('account_number', '۰۰۱۲-٣٤ ۵۶') === '00123456', 'Persian/Arabic digits normalize and leading zero remains');
+check(vb_dep_normalize_card_detail('iban', strtolower(substr($iban, 0, 4)) . ' ' . substr($iban, 4)) === $iban, 'IBAN normalizes case/spaces and validates check digits');
+check(vb_dep_normalize_card_detail('iban', $badIban) === null && vb_dep_normalize_card_detail('iban', 'IR1234') === null, 'bad IBAN checksum and length rejected');
+check(vb_dep_normalize_card_detail('account_number', '000x') === null && vb_dep_normalize_card_detail('account_number', str_repeat('1', 35)) === null, 'invalid account characters and length rejected');
+check(!vb_dep_save_card_details($pdo, $aid, ['account_number' => '00123456', 'iban' => $badIban]) && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['account_number'] === '', 'invalid pair saves neither field');
+check(vb_dep_save_card_details($pdo, $aid, ['account_number' => '۰۰۱۲۳۴۵۶', 'iban' => $iban]), 'save normalized per-card details');
+check(vb_dep_save_card_details($pdo, $bid, ['account_number' => '00009876']), 'save only account on a second card');
+vb_dep_migrate($pdo);
+$a = vb_dep_find_card($pdo, $aid);
+$b = vb_dep_find_card($pdo, $bid);
+check(vb_dep_card_details($a) === ['account_number' => '00123456', 'iban' => $iban] && vb_dep_card_details($b) === ['account_number' => '00009876', 'iban' => ''], 'repeat migrations preserve each independent card');
+check(str_contains(vb_dep_card_detail_text($a), '00123456') && str_contains(vb_dep_card_detail_text($a), $iban) && !str_contains(vb_dep_card_detail_text($a), '00009876') && !str_contains(vb_dep_card_detail_text($b), $iban), 'invoice displays details only for the shown card');
+$copyRows = vb_dep_card_detail_copy_rows($a);
+check($copyRows[0][0]['copy_text']['text'] === '00123456' && $copyRows[1][0]['copy_text']['text'] === $iban && count(vb_dep_card_detail_copy_rows($b)) === 1, 'each displayed number has independent exact copy payload');
+check(!vb_dep_save_card_details($pdo, 'not-a-card', ['iban' => '']) && !vb_dep_save_card_details($pdo, $aid, ['cardnumber' => '1234']), 'stale card and arbitrary column changes rejected');
+check(vb_dep_shop_last4($pdo) === ['6037', '1111'] || array_diff(['6037', '1111'], vb_dep_shop_last4($pdo)) === [], 'customer identifiers do not alter existing card matcher');
+check(vp_run('vpay_cards') && str_contains($CALLS['edit'][0]['kb'], 'vpay_card_' . $aid) && str_contains($CALLS['edit'][0]['kb'], 'vpay_card_' . $bid), 'real bot menu entry opens selected-card list');
+check(vp_run('vpay_card_' . $aid) && str_contains($CALLS['edit'][0]['text'], $iban), 'selected-card menu shows persisted account and IBAN');
+$cb = 'vpay_edit_account_number_' . $aid;
+check(vp_run($cb, 'support') === false && $CALLS['step'] === [], 'support cannot edit bank details');
+check(vp_run($cb) && $CALLS['step'][0][0] === $cb, 'owner edit callback scopes pending input to the selected card');
+$user = ['step' => $cb];
+$text = 'bad';
+check(vp_run('') && $CALLS['step'] === [] && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['account_number'] === '00123456', 'invalid owner text leaves old value and pending edit intact');
+$text = '۰۰۰۰۰۹۹';
+check(vp_run('', 'support') === false && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['account_number'] === '00123456', 'text edit also owner-only');
+check(vp_run('') && $CALLS['step'][0][0] === 'home' && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['account_number'] === '0000099', 'valid owner text writes selected card and exits edit');
+$user = ['step' => 'vpay_edit_iban_' . $aid];
+$text = '-';
+check(vp_run('') && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['iban'] === '', 'explicit dash clears only the selected IBAN');
+$user = ['step' => $cb];
+$text = '001111';
+check(vp_run('vpay_card_' . $aid) && $CALLS['step'][0][0] === 'home' && vb_dep_card_details(vb_dep_find_card($pdo, $aid))['account_number'] === '0000099', 'cancel callback clears pending step without saving input');
+$user = ['step' => 'home'];
+$text = '';
+$idx = file_get_contents("$root/patch/index.php");
+check(substr_count($idx, 'vb_dep_card_detail_text($card_info)') === 2 && substr_count($idx, 'vb_dep_card_detail_copy_rows($card_info)') === 2, 'new and resumed invoices use the selected card for details and copy');
+check(str_contains($pnl4, 'name="account_number"') && str_contains($pnl4, 'name="iban"') && str_contains($pnl4, 'vb_dep_save_card_details($pdo, $id'), 'web panel shares per-card save helper and owner-only POST');
+check(str_contains($idx, 'in_array($from_id, $admin_ids) && function_exists(\'vb_dep_admin_handle\') && vb_dep_admin_handle()'), 'bot owner settings routed before ordinary purchase flow');
+
 $logged = (string) file_get_contents($TEST_LOG);
 @unlink($TEST_LOG);
 check($logged !== '' && strpos($logged, $s1['deposit_api_token']) === false && strpos($logged, $s1['deposit_sms_secret']) === false && strpos($logged, 'k-test') === false && strpos($logged, $tok) === false, 'nothing logged during the whole run contains the API token, SMS secret or OCR key');

@@ -229,6 +229,11 @@ if (floor($TimeLastMessage / 60) >= 1) {
 }
 
 
+// Owner-only ViraPay settings before ordinary purchase/user handlers.
+if (in_array($from_id, $admin_ids) && function_exists('vb_dep_admin_handle') && vb_dep_admin_handle()) {
+    return;
+}
+
 if (strpos($text, "/start ") !== false && $user['step'] != "gettextSystemMessage") {
     $affiliatesid = explode(" ", $text)[1];
     if (!in_array($affiliatesid, ['start', "usertest", "/start", "buy", "help"])) {
@@ -5039,7 +5044,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $replacements = [
             '{price}' => $valueprice,
             '{card_number}' => $card_number,
-            '{name_card}' => $PaySettingname,
+            '{name_card}' => $PaySettingname . (function_exists('vb_dep_card_detail_text') ? vb_dep_card_detail_text($card_info) : ''),
         ];
         // مبلغ کپی‌شده باید دقیقاً همان عدد تومانی پیام باشد (قبلاً ×۱۰ یعنی ریال کپی می‌شد)
         $price_copy = function_exists('vb_cardpay_copy_amount') ? vb_cardpay_copy_amount($user['Processing_value']) : (string) (int) round((float) $user['Processing_value']);
@@ -5065,17 +5070,17 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         }
         deletemessage($from_id, $message_id);
         if ($setting['statuscopycart'] == "1") {
-            $sendresidcart = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => $textbotlang['keyboard']['copyCardNumber'], 'copy_text' => ["text" => $card_number]],
-                        ['text' => $textbotlang['keyboard']['copyAmount'], 'copy_text' => ["text" => $price_copy]]
-                    ],
-                    [
-                        ['text' => $textbotlang['keyboard']['paidSendReceipt'], 'callback_data' => "sendresidcart-" . $randomString]
-                    ]
-                ]
-            ]);
+            $copyRows = [[
+                ['text' => $textbotlang['keyboard']['copyCardNumber'], 'copy_text' => ["text" => $card_number]],
+                ['text' => $textbotlang['keyboard']['copyAmount'], 'copy_text' => ["text" => $price_copy]]
+            ]];
+            if (function_exists('vb_dep_card_detail_copy_rows') && (!function_exists('isBaleInternalId') || !isBaleInternalId($from_id))) {
+                $copyRows = array_merge($copyRows, vb_dep_card_detail_copy_rows($card_info));
+            }
+            $copyRows[] = [
+                ['text' => $textbotlang['keyboard']['paidSendReceipt'], 'callback_data' => "sendresidcart-" . $randomString]
+            ];
+            $sendresidcart = json_encode(['inline_keyboard' => $copyRows]);
         } else {
             $sendresidcart = json_encode([
                 'inline_keyboard' => [
@@ -6051,21 +6056,30 @@ if (preg_match('/^continue_unpaid_(.+)$/', (string) $datain, $m)) {
     $replacements = [
         '{price}' => $valueprice,
         '{card_number}' => $card_number,
-        '{name_card}' => $PaySettingname,
+        '{name_card}' => $PaySettingname . (function_exists('vb_dep_card_detail_text') ? vb_dep_card_detail_text($card_info) : ''),
     ];
     $textcart = strtr($textbotlang['textbot']['cart'] ?? "مبلغ: {price}\nکارت: {card_number}\nبه نام: {name_card}", $replacements);
+    $price_copy = function_exists('vb_cardpay_copy_amount') ? vb_cardpay_copy_amount($pay['price']) : (string) (int) round((float) $pay['price']);
     if (function_exists('vb_dep_payment_amount_view')) {
         $vbUniq = vb_dep_payment_amount_view($pdo, (string) $oid, $pay['price'], $valueprice, false);
         if ($vbUniq['applied']) {
             $textcart = strtr($textbotlang['textbot']['cart'] ?? "مبلغ: {price}\nکارت: {card_number}\nبه نام: {name_card}", array_merge($replacements, ['{price}' => $vbUniq['text']])) . vb_dep_exact_notice(true);
+            $price_copy = $vbUniq['copy'];
         }
     }
-    $sendresidcart = json_encode([
-        'inline_keyboard' => [
-            [['text' => $textbotlang['keyboard']['paidSendReceipt'] ?? 'پرداخت کردم — ارسال رسید', 'callback_data' => "sendresidcart-" . $oid]],
-            [['text' => '❌ لغو این فاکتور', 'callback_data' => "cancel_unpaid_{$oid}"]],
-        ]
-    ]);
+    $rows = [];
+    if (($setting['statuscopycart'] ?? '') == "1" && (!function_exists('isBaleInternalId') || !isBaleInternalId($from_id))) {
+        $rows[] = [
+            ['text' => $textbotlang['keyboard']['copyCardNumber'], 'copy_text' => ['text' => $card_number]],
+            ['text' => $textbotlang['keyboard']['copyAmount'], 'copy_text' => ['text' => $price_copy]],
+        ];
+        if (function_exists('vb_dep_card_detail_copy_rows')) {
+            $rows = array_merge($rows, vb_dep_card_detail_copy_rows($card_info));
+        }
+    }
+    $rows[] = [['text' => $textbotlang['keyboard']['paidSendReceipt'] ?? 'پرداخت کردم — ارسال رسید', 'callback_data' => "sendresidcart-" . $oid]];
+    $rows[] = [['text' => '❌ لغو این فاکتور', 'callback_data' => "cancel_unpaid_{$oid}"]];
+    $sendresidcart = json_encode(['inline_keyboard' => $rows]);
     sendmessage($from_id, $textcart, $sendresidcart, 'HTML');
     return;
 }
