@@ -84,6 +84,36 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.run_worker(), 0)
         self.assertEqual(len(self.pkg_calls), 1)
 
+    def test_milestone_progress_errors_do_not_abort(self):
+        self.job()
+        phases=[]
+        def notify(tree, job, status):
+            self.assertEqual(self.status(),status)
+            phases.append(status["detail"])
+            raise RuntimeError("offline API fixture")
+        self.assertEqual(worker.process(self.app,self.package_get,self.backup_db,worker.run_php,notify=notify),0)
+        self.assertEqual(phases,["download","staging","backup","install","migration","webhook","applied"])
+
+    def test_subscription_bound_to_job(self):
+        job=self.job()
+        path=self.app/"storage/update-queue"/("progress-"+job["id"]+".json")
+        ctx=dict(job_id=job["id"],version=job["version"],admin_id=job["admin_id"],platform="telegram",message_id="12")
+        path.write_text(json.dumps(ctx))
+        tree=worker.SafeTree(self.app)
+        try:
+            status=dict(state="running",version=job["version"],detail="download")
+            with patch.object(worker.subprocess,"run") as run:
+                worker.notify_progress(tree,job,status)
+                self.assertEqual(run.call_count,1)
+                data=json.loads(run.call_args.kwargs["input"])
+                self.assertEqual(data["context"],ctx)
+                ctx["admin_id"]="777"
+                path.write_text(json.dumps(ctx))
+                worker.notify_progress(tree,job,status)
+                self.assertEqual(run.call_count,1)
+        finally:
+            tree.close()
+
     def test_migration_failure_rolls_back(self):
         self.job()
         (self.package / "patch/table.php").write_text('<?php exit(0);')  # even exit 0 without sentinel fails
@@ -222,6 +252,9 @@ class Tests(unittest.TestCase):
         self.assertIn("/usr/local/libexec/virabot-auto-update/auto_worker.py",service)
         self.assertIn("OnBootSec=45s",timer)
         self.assertIn("OnUnitInactiveSec=60s",timer)
+        pathunit=next(v for k,v in units.items() if k.endswith(".path"))
+        self.assertIn("PathExistsGlob=/home/virabot/storage/update-queue/pending/*.json",pathunit)
+        self.assertIn("TriggerLimitBurst=10",pathunit)
         for bad in ("/etc","/home/foo/../../etc","/home/virabot\nUser=root","/home/foo bar"):
             with self.assertRaises(ValueError):
                 installer.render_units(Path(bad))

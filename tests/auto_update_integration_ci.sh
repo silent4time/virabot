@@ -30,8 +30,8 @@ unit="virabot-app-update-$key"
 ci_unit=virabot-ci-integration.service
 cleanup() {
   sudo systemctl stop "$ci_unit" "$unit.service" || true
-  sudo systemctl disable --now "$unit.timer" || true
-  sudo rm -f "/etc/systemd/system/$ci_unit" "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit-manual.service"
+  sudo systemctl disable --now "$unit.timer" "$unit.path" || true
+  sudo rm -f "/etc/systemd/system/$ci_unit" "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit.path" "/etc/systemd/system/$unit-manual.service"
   sudo systemctl daemon-reload || true
   sudo mariadb -e "DROP DATABASE IF EXISTS vb_auto_ci; DROP USER IF EXISTS 'vb_auto_ci_user'@'localhost';" || true
   sudo rm -rf "$SRC" "$APP" "$OUTSIDE" "$SUPPORT" "$LINK" "$ROOT_SENTINEL" "$BOOTSTRAP" /etc/virabot /etc/virabot-auto-update /opt/virabot-src /usr/local/bin/virabot
@@ -86,12 +86,23 @@ fi
 sudo rm /etc/virabot/instances/link.env "$LINK"
 # Actual root installer and generated systemd service/timer. The idle queue
 # causes no GitHub request and no app webhook.
-sudo systemd-analyze verify "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit-manual.service"
+sudo systemd-analyze verify "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit.path" "/etc/systemd/system/$unit-manual.service"
 sudo systemctl is-enabled --quiet "$unit.timer"
 sudo systemctl start "$unit.service"
 sudo systemctl show -p User -p Group -p NoNewPrivileges -p CapabilityBoundingSet -p ProtectSystem -p ReadWritePaths "$unit.service"
 [[ "$(sudo systemctl show --value -p User "$unit.service")" == www-data ]]
+sudo systemctl is-enabled --quiet "$unit.path"
+# Exercise real event activation independently of the timer, no network:
+# a malformed job must be consumed, safely rejected and visibly failed.
 sudo systemctl disable --now "$unit.timer"
+sudo -u www-data bash -c 'printf "{}" > "$1/storage/update-queue/pending/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"' _ "$APP"
+for n in $(seq 1 30); do
+  sudo test -f "$APP/storage/update-queue/done/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json" && break
+  sleep 0.5
+done
+sudo test -f "$APP/storage/update-queue/done/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"
+sudo grep -q '"state": "failed"' "$APP/storage/update-status.json"
+sudo systemctl disable --now "$unit.path"
 # Duplicate exact sandbox properties but run a CI-only root-owned harness,
 # blocking external IP completely; MariaDB uses a Unix socket.
 sudo install -m644 "$SRC/tests/auto_update_integration.py" "$SUPPORT/integration.py"
