@@ -4,23 +4,17 @@
 #   curl -fsSL https://raw.githubusercontent.com/silent4time/virabot/main/install.sh | sudo bash
 #
 # Local zip:
-#   sudo bash install.sh /root/virabot-latest.zip
+#   sudo bash install.sh /root/virabot-update.zip
 #
 # Any manage.sh command can follow (install, update, migrate, status, ...):
-#   sudo bash install.sh /root/virabot-latest.zip migrate --dry-run
+#   sudo bash install.sh /root/virabot-update.zip migrate --dry-run
 #
 # An old "mirza_vali Pro" install (/home/mirza_vali_pro) is found automatically;
 # menu option 10 (or the "migrate" command) moves it to /home/virabot.
 # ------------------------------------------------------------
 set -euo pipefail
 
-REPO_OWNER="${REPO_OWNER:-silent4time}"
-REPO_NAME="${REPO_NAME:-virabot}"
-ZIP_NAME="virabot-latest.zip"
-REPO_ZIP_RAW="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/${ZIP_NAME}"
-REPO_ZIP_GITHUB="https://github.com/${REPO_OWNER}/${REPO_NAME}/raw/main/${ZIP_NAME}"
-REPO_BRANCH="${REPO_BRANCH:-main}"
-REPO_CODELOAD="https://codeload.github.com/${REPO_OWNER}/${REPO_NAME}/zip/refs/heads/${REPO_BRANCH}"
+ZIP_NAME="virabot-update.zip"
 SRC_DIR="/opt/virabot-src"
 WORK=""
 
@@ -35,15 +29,23 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   exit 1
 fi
 
-export DEBIAN_FRONTEND=noninteractive
-if [[ "${VIRABOT_UPDATED:-0}" != "1" && "${1:-}" != "update-bootstrap" && "${1:-}" != "update-worker" && "${1:-}" != "update" ]]; then
-  echo "[*] Updating the server (apt update && apt upgrade)"
-  apt-get update -y
-  apt-get upgrade -y
-  export VIRABOT_UPDATED=1
+preview=false
+if [[ "${1:-}" == migrate && ( "${2:-}" == --dry-run || "${2:-}" == -n ) ]]; then
+  preview=true
+  for dep in python3 unzip; do
+    command -v "$dep" >/dev/null || { echo "[x] Preview requires $dep. Nothing installed."; exit 1; }
+  done
+else
+  export DEBIAN_FRONTEND=noninteractive
+  if [[ "${VIRABOT_UPDATED:-0}" != "1" && "${1:-}" != "update-bootstrap" && "${1:-}" != "update-worker" && "${1:-}" != "update" ]]; then
+    echo "[*] Updating the server (apt update && apt upgrade)"
+    apt-get update -y
+    apt-get upgrade -y
+    export VIRABOT_UPDATED=1
+  fi
+  command -v curl >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; apt-get install -y curl >/dev/null 2>&1; }
+  command -v unzip >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; apt-get install -y unzip >/dev/null 2>&1; }
 fi
-command -v curl >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; apt-get install -y curl >/dev/null 2>&1; }
-command -v unzip >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; apt-get install -y unzip >/dev/null 2>&1; }
 
 WORK="$(mktemp -d /tmp/virabot-install.XXXXXXXX)"
 chmod 700 "$WORK"
@@ -88,8 +90,7 @@ verify_checksum() {
   hex="$(printf '%s' "$line" | awk '{print $1}')"
   [[ "$hex" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "[x] Checksum file is not a single SHA-256."; return 1; }
   if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$hex" "$(basename "$zip")" | sha256sum -c - >/dev/null 2>&1 && return 0
-    # sha256sum -c matches the filename in the file; compare the digest directly
+    # Verify the staged file, even if the working directory contains a namesake.
     [[ "$(sha256sum "$zip" | awk '{print $1}')" == "${hex,,}" ]]
     return
   fi
@@ -123,7 +124,7 @@ else
 import hashlib, json, re, sys, urllib.request
 from urllib.parse import urlparse
 dest = sys.argv[1]
-api = "https://api.github.com/repos/silent4time/virabot/releases?per_page=20"
+api = "https://api.github.com/repos/silent4time/virabot/releases?per_page=100"
 pins = {"api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com"}
 
 class Pin(urllib.request.HTTPRedirectHandler):
@@ -140,25 +141,36 @@ def get(url, accept):
     with opener.open(req, timeout=60) as r:
         return r.read()
 
-rels = json.loads(get(api, "application/vnd.github+json").decode())
 def ver(tag):
     tag = tag[1:] if tag.startswith("v") else tag
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",tag):
         return None
     return tuple(int(x) for x in tag.split("."))
+required = {"virabot-update.zip", "virabot-update.zip.sha256"}
 best = None
-for rel in rels:
-    if rel.get("draft") or rel.get("prerelease"):
-        continue
-    v = ver(rel.get("tag_name") or "")
-    if not v:
-        continue
-    if best is None or v > best[0]:
-        best = (v, {a.get("name"): a for a in rel.get("assets") or []})
+page = 1
+while True:
+    rels = json.loads(get(f"{api}&page={page}", "application/vnd.github+json"))
+    for rel in rels:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        v = ver(rel.get("tag_name") or "")
+        if not v or (best and v <= best[0]):
+            continue
+        assets = {a["name"]: a for a in rel.get("assets") or []
+                  if a.get("name") in required and a.get("state") == "uploaded"
+                  and a.get("id") and (a.get("size") or 0) > 0}
+        if not required.issubset(assets):
+            print("[!] Skipping incomplete release", rel["tag_name"], file=sys.stderr)
+            continue
+        best = (v, assets)
+    if len(rels) < 100:
+        break
+    page += 1
 if not best:
+    print("[x] No stable release with both ZIP and checksum.", file=sys.stderr)
     sys.exit(2)
-if "virabot-update.zip" not in best[1] or "virabot-update.zip.sha256" not in best[1]:
-    sys.exit(2)
+print("[*] Selected stable release", ".".join(map(str, best[0])))
 def asset(aid):
     return get(f"https://api.github.com/repos/silent4time/virabot/releases/assets/{aid}", "application/octet-stream")
 raw = asset(best[1]["virabot-update.zip.sha256"]["id"]).decode().replace("\r\n", "\n").strip().split("\n")
@@ -170,7 +182,8 @@ hexpart = m.group(1)
 blob = asset(best[1]["virabot-update.zip"]["id"])
 if hashlib.sha256(blob).hexdigest() != hexpart.lower():
     sys.exit(4)
-open(dest, "wb").write(blob)
+with open(dest, "wb") as output:
+    output.write(blob)
 PY
   then
     echo "[x] Public release download failed or the checksum did not match."
@@ -227,6 +240,15 @@ if ! grep -q 'PROJECT_NAME="virabot"' "$FOUND/manage.sh"; then
   echo "[x] This package is not Virabot."
   rm -rf "$WORK"
   exit 1
+fi
+
+if [[ "$preview" == true ]]; then
+  if ! grep -qx '# VIRABOT_READ_ONLY_MIGRATION' "$FOUND/manage.sh"; then
+    echo "[x] This package predates read-only migration previews. Use a newer package."
+    exit 1
+  fi
+  bash "$FOUND/manage.sh" migrate --dry-run
+  exit 0
 fi
 
 rm -rf "$FOUND/update-server"
