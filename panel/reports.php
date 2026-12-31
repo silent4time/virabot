@@ -40,7 +40,30 @@ COUNT(*) AS total,SUM(payment_Status='paid') AS paid,SUM(payment_Status='waiting
 SUM(payment_Status='reject') AS rejected,SUM(CASE WHEN payment_Status='paid' THEN price ELSE 0 END) AS amount
 FROM Payment_report ".($filter!==''?'WHERE Payment_Method=? ':'')."GROUP BY bucket,Payment_Method ORDER BY bucket DESC,Payment_Method LIMIT 51 OFFSET ".(50*($page-1)),$filter!==''?[$filter]:[]);
 vp_head('گزارش مالی','reports','بر اساس زمان ایجاد فاکتور و وضعیت فعلی آن. مبالغ پایه به تومان هستند و با گردش حساب بانکی تفاوت دارند.');
+$sellers=db_fetchAll($pdo,"SELECT u.id,u.agent,COUNT(*) AS orders,SUM(p.price) AS total FROM user u JOIN Payment_report p ON u.id=p.id_user WHERE u.agent IN ('n','n2') AND p.payment_Status='paid' GROUP BY u.id,u.agent ORDER BY total DESC LIMIT 100");
+$income=db_fetchAll($pdo,"SELECT SUBSTR(time,1,7) AS period,SUM(price) AS total FROM Payment_report WHERE payment_Status='paid' AND time IS NOT NULL GROUP BY SUBSTR(time,1,7) ORDER BY period DESC LIMIT 12");
 ?>
+<?php if ($income): ?>
+<details class="card"><summary>برآورد سود ماهانه</summary>
+<p>از مجموع مبلغ پایهٔ فاکتورهای پرداخت‌شده، هزینه‌ای که وارد می‌کنید کم می‌شود. هزینه در مرورگر محاسبه می‌شود و ذخیره نمی‌شود.</p>
+<div class="bar" id="margin">
+<label>ماه و مبلغ (تومان)<select><?php foreach($income as $item): ?>
+<option value="<?= (int)$item['total'] ?>"><?= ve($item['period']) ?> · <?= number_format($item['total']) ?></option>
+<?php endforeach; ?></select></label>
+<label>مجموع هزینه‌ها (تومان)<input type="number" min="0" step="1" dir="ltr" placeholder="هزینه را وارد کنید"></label>
+<output aria-live="polite"></output></div>
+<script>
+document.getElementById('margin').addEventListener('input',function(){
+ const cost=this.querySelector('input');
+ this.querySelector('output').textContent=cost.value && cost.validity.valid ?
+ 'برآورد سود: '+(Number(this.querySelector('select').value)-cost.valueAsNumber).toLocaleString('fa-IR')+' تومان':'';
+});
+</script></details>
+<?php endif; ?>
+<details class="card"><summary>پرداخت‌های نمایندگان فعلی · کل دوره</summary>
+<table><tr><th>شناسه</th><th>گروه</th><th>تعداد پرداخت</th><th>مجموع تومان</th></tr>
+<?php foreach($sellers as $seller): ?><tr><td><?= ve($seller['id']) ?></td><td><?= ve(user_role_label($seller['agent'])) ?></td><td><?= (int)$seller['orders'] ?></td><td><?= number_format($seller['total']) ?></td></tr><?php endforeach; ?></table>
+<?php if(!$sellers)echo '<p>پرداختی ثبت نشده است.</p>'; ?></details>
 <div class="card"><form method="get">
 <label>بازه<select name="period"><option value="day">روزانه</option><option value="month" <?= $monthly?'selected':'' ?>>ماهانه</option></select></label>
 <label>درگاه<select name="method"><option value="">همه</option><?php foreach($methods as $method): ?>

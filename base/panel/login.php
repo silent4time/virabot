@@ -72,6 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
   <meta name="theme-color" content="#0d0d0d" id="mtc">
+  <link rel="icon" type="image/png" href="favicon.php">
   <title>ورود — ویرابات</title>
   <link rel="stylesheet" href="css/style.css?v=20261011b">
   <link rel="stylesheet" href="css/virabot.css">

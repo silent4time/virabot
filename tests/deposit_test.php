@@ -1255,7 +1255,7 @@ $admSrc = file_get_contents("$root/patch/admin.php");
 check(substr_count($admSrc, "'callback_data' => \"vpay_menu\"") === 2 && strpos($admSrc, "vb_dep_admin_handle()") !== false && strpos($admSrc, 'vb_dep_admin_handle()') < strpos($admSrc, "if (in_array(\$text, \$textadmin)"), '«ویراپی» button in both «💎 مالی» keyboards; handler runs before the admin menu logic');
 foreach (['panel/inc/layout_head.php', 'base/panel/inc/layout_head.php'] as $lh) {
     $lhs = file_get_contents("$root/$lh");
-    check(strpos($lhs, 'href="deposit.php"') !== false && strpos($lhs, "\$activeNav === 'viraypay'") !== false && strpos($lhs, '>ویراپی<') !== false, "web panel sidebar «ویراپی» link in $lh");
+    check(str_contains($lhs, 'href="gateways.php"') && !str_contains($lhs, 'href="deposit.php"') && str_contains($lhs, 'favicon.php'), "gateway-only sidebar and favicon in $lh");
 }
 $pnl3 = file_get_contents("$root/panel/deposit.php");
 check(strpos($pnl3, "\$activeNav = 'viraypay'") !== false && strpos($pnl3, 'ویراپی — تأیید خودکار با واریز') !== false && strpos($pnl3, 'vb_dep_qr_svg(') !== false && strpos($pnl3, 'viracard-dest') === false, 'panel page: Persian title, active nav, shared QR helpers, old payload gone');

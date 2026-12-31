@@ -18,6 +18,7 @@ $navOwner = $navRole==='administrator';
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="icon" type="image/png" href="favicon.php">
   <title><?= htmlspecialchars($pageTitle) ?> · ویرابات</title>
   <link rel="stylesheet" href="css/style.css?v=20261011b">
   <link rel="stylesheet" href="css/virabot.css">
@@ -29,6 +30,12 @@ $navOwner = $navRole==='administrator';
   .content,.main,.card{min-width:0}
   .content :focus-visible,.sidebar :focus-visible{outline:2px solid #e7bb4a;outline-offset:3px}
   @media(max-width:680px){.content input,.content textarea,.content select{max-width:100%;font-size:16px}.content .btn{min-height:44px}.page-head h1{font-size:1.25rem}.content .card-body{overflow-x:auto}}
+  html[data-theme=light]:root{--bg:#f7f5ee;--sf:#fff;--sf2:#fbfaf5;--sf3:#eee9df;--sfh:#efe9d7;--hl:#fff4cd;--bd:#ded9cc;--bds:#aca693;--ac:#775300;--ach:#573900;--text:#211d15;--text2:#423d32;--mute:#514c3e;--dim:#655e4f;--fade:#827c70;--ok:#166438;--no:#ae2733;--warn:#905600;--grad:linear-gradient(120deg,#f5c518,#ffdb71)}
+  html[data-theme=light] body,html[data-theme=light] .main,html[data-theme=light] .content{background:#f7f5ee!important;color:#211d15!important}
+  html[data-theme=light] :is(.sidebar,.topbar,.card,.card-head,.stat,.ops input,.ops select,.ops textarea,.vp-body input,.vp-body select){background:#fff!important;color:#211d15!important}
+  html[data-theme=light] :is(.sidebar .nav-item,.ops a,.vp-body summary,.gw-list a:not(.btn-primary),.topbar-title,.gw-list .gw-on,.net-row summary:after){color:#684900!important}
+  html[data-theme=light] :is(.btn-primary,.nav-item.active){background:#ffd65d!important;color:#211d15!important}
+  html[data-theme=light] .icon-btn{background:#fff!important;color:#684900!important}
   </style>
   <script>
     (function () {
@@ -132,32 +139,26 @@ $navOwner = $navRole==='administrator';
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionSystem'] ?></span>
           </a>
           <details <?= in_array($activeNav,['cards','gateways','viraypay','reports','receipts','payment'],true)?'open':'' ?>>
-          <summary class="nav-item" style="cursor:pointer"><span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">مدیریت مالی ▾</span></summary>
+          <summary class="nav-item" style="cursor:pointer"><span class="nav-icon"><?= icon('wallet') ?></span><span class="nav-label">مدیریت مالی ▾</span></summary>
           <?php if ($navOwner) foreach(['reports'=>'گزارش مالی','receipts'=>'رسیدهای منتظر','cards'=>'کارت‌های بانکی'] as $route=>$label): ?>
-          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-label"><?= $label ?></span></a>
+          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-icon"><?= icon(['reports'=>'chart','receipts'=>'receipt','cards'=>'card'][$route]) ?></span><span class="nav-label"><?= $label ?></span></a>
           <?php endforeach; ?>
           <a href="payment.php" class="nav-item <?= $activeNav === 'payment' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitlePayment'] ?>">
-            <span class="nav-icon"><?= icon('card') ?></span><span
+            <span class="nav-icon"><?= icon('arrows') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutSearchBoxPlaceholder'] ?></span>
           </a>
-          <a href="gateways.php" class="nav-item <?= $activeNav === 'gateways' ? 'active' : '' ?>">
-            <span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">تنظیمات درگاه‌ها</span>
+          <a href="gateways.php" class="nav-item <?= in_array($activeNav,['gateways','viraypay'],true) ? 'active' : '' ?>">
+            <span class="nav-icon"><?= icon('bank') ?></span><span class="nav-label">تنظیمات درگاه‌ها</span>
           </a>
-          <?php if (in_array($activeNav, ['gateways', 'viraypay'], true)): ?>
-          <a href="deposit.php" style="padding-inline-start:36px" class="nav-item <?= $activeNav === 'viraypay' ? 'active' : '' ?>"
-            title="ویراپی — تأیید خودکار با واریز">
-            <span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">ویراپی</span>
-          </a>
-          <?php endif; ?>
           </details>
           <?php if ($navOwner) foreach(['network'=>'پنل‌های شبکه','team'=>'مدیران و فروش','messages'=>'متن‌های ربات','health'=>'عملیات و اعلان‌ها'] as $route=>$label): ?>
-          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-icon"><?= icon('settings') ?></span><span class="nav-label"><?= $label ?></span></a>
+          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-icon"><?= icon(['network'=>'network','team'=>'team','messages'=>'bubble','health'=>'bell'][$route]) ?></span><span class="nav-label"><?= $label ?></span></a>
           <?php endforeach; unset($route,$label); ?>
           <a href="keyboard.php" class="nav-item <?= $activeNav === 'keyboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleKeyboard'] ?>">
             <span class="nav-icon">
-              <?= icon('settings') ?>
+              <?= icon('keys') ?>
             </span><span class="nav-label"><?= $textbotlang['panel']['layoutThemeToggleLabel'] ?></span>
           </a>
         </div>
@@ -195,6 +196,7 @@ $navOwner = $navRole==='administrator';
           </div>
         </div>
         <div class="topbar-tools">
+        <button class="icon-btn" aria-label="تغییر حالت روشن و تاریک" title="تغییر حالت روشن و تاریک" onclick="localStorage.setItem('panel-theme',document.documentElement.dataset.theme==='light'?'vira':'light');location.reload()"><?= icon('sun',17) ?></button>
         <?php if($navOwner && $activeNav==='dashboard'): ?>
         <a class="btn btn-ghost" href="receipts.php">رسیدهای منتظر · <?= db_count($pdo,"SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting' AND Payment_Method IN ('cart to cart','arze digital offline')") ?></a>
         <?php endif; ?>

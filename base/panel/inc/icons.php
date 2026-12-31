@@ -2,6 +2,14 @@
 
 function icon(string $name, int $size = 16): string {
     $icons = [
+        'network'=>'<rect x="8" y="2" width="8" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/>',
+        'team'=>'<circle cx="9" cy="7" r="4"/><path d="M2 21v-3a7 7 0 0 1 12-5M18 12l4 2v3q0 3-4 5-4-2-4-5v-3z"/>',
+        'bubble'=>'<path d="M4 3h16q2 0 2 2v11q0 2-2 2H9l-6 4V5q0-2 1-2zM7 8h11M7 13h7"/>',
+        'bell'=>'<path d="M5 10a7 7 0 0 1 14 0q0 5 3 7H2q3-2 3-7M10 21h4M12 1v2"/>',
+        'keys'=>'<rect x="1" y="5" width="22" height="14" rx="3"/><path d="M5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 16h8"/>',
+        'arrows'=>'<path d="M3 7h18l-5-5M21 17H3l5 5"/>',
+        'bank'=>'<path d="M2 9l10-6 10 6zM5 12v6m7-6v6m7-6v6M2 21h20"/>',
+        'receipt'=>'<path d="M5 2l3 2 4-2 4 2 3-2v20l-3-2-4 2-4-2-3 2zM9 9h6M9 14h5"/>',
         'dashboard' => '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
         'users'     => '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
         'user'      => '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',

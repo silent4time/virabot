@@ -137,31 +137,50 @@ $tok = (string) $s['deposit_api_token'];
 .vp-body .vp-line {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:6px 0}
 </style>
 <a class="btn btn-ghost" href="gateways.php">بازگشت به تنظیمات درگاه‌ها</a>
-<div class="card fade-up" style="margin-top:14px">
-  <div class="card-head"><div class="card-title">وضعیت اتصال و دریافت واریز</div></div>
+<style>
+.vp-nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.vp-nav a{padding:9px 14px;border-radius:10px;border:1px solid #9e814b66;color:inherit}
+.vp-nav a[aria-current]{background:#f4c639;color:#181510}
+[data-vp][hidden]{display:none!important}
+.vp-body svg{max-width:100%;height:auto}
+</style>
+<nav class="vp-nav" aria-label="بخش‌های ویراپی">
+<?php foreach(['overview'=>'نمای کلی','connect'=>'اتصال و QR','confirm'=>'تأیید خودکار','accounts'=>'حساب‌ها','ocr'=>'تشخیص رسید','reports'=>'گزارش‌ها'] as $part=>$label):
+if(!$isOwner&&!in_array($part,['overview','reports'],true)) continue; ?>
+<a href="#<?= $part ?>"><?= $label ?></a>
+<?php endforeach; ?></nav>
+<div data-vp="overview connect accounts confirm ocr" class="card fade-up" style="margin-top:14px">
   <div class="card-body vp-body">
+<div data-vp="overview">
     <p><?= nl2br($h(vb_dep_amount_summary($s))) ?></p>
     <p>دریافت واریز: <?= vb_dep_on($s,'deposit_api_enabled') ? 'فعال' : 'خاموش' ?> · تأیید خودکار: <?= vb_dep_on($s,'deposit_auto') ? 'فعال' : 'خاموش' ?> · حالت سایه: <?= vb_dep_on($s,'deposit_shadow') ? 'فعال' : 'خاموش' ?></p>
     <?php if (!$isOwner): ?><p>دسترسی شما فقط برای مشاهده است. تنظیمات اتصال و ویرایش برای مدیر اصلی نمایش داده می‌شوند.</p><?php endif; ?>
+</div>
     <?php if ($isOwner): ?>
+<div data-vp="connect">
     <?php foreach (['وب‌هوک'=>'/deposit_api.php/hook','استعلام'=>'/deposit_api.php/inquiry'] as $label=>$path): ?>
       <div class="vp-line"><?= $label ?><code dir="ltr">https://<?= $h($domainhosts) ?><?= $path ?></code>
       <button type="button" class="btn btn-ghost" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent).then(()=>this.textContent='کپی شد',()=>this.textContent='نشانی را دستی کپی کنید')">کپی</button></div>
     <?php endforeach; ?>
     <p>شناسهٔ فروشگاه: <?= $h($s['deposit_store_id'] ?: 'تنظیم نشده') ?> · توکن: <?= $tok !== '' ? 'تنظیم شده' : 'تنظیم نشده' ?></p>
+</div>
     <?php endif; ?>
+<div data-vp="overview">
     <?php if (!vb_dep_cron_healthy($s, time())): ?><div class="alert alert-danger">کران واریز در ۲ دقیقهٔ گذشته اجرا نشده است. این کران باید هر دقیقه اجرا شود (OCR رسید و تطبیق واریز با آن انجام می‌شود). یک بار پنل مدیریت ربات را باز کنید تا کران‌ها ثبت شوند، یا این خط را در crontab بگذارید: <code dir="ltr"><?= $h(vb_dep_cron_line((string) $domainhosts)) ?></code></div><?php endif; ?>
     <p>تا آزمون‌های خط واقعی و حالت سایه (دست‌کم ۷ روز و ۳۰ پرداخت بدون خطا) تمام نشده، «تأیید خودکار» را روشن نکنید.</p>
+</div>
     <?php if ($isOwner): ?>
+<div data-vp="confirm">
     <?php if ((db_fetch($pdo,"SELECT ValuePay FROM PaySetting WHERE NamePay='autoconfirmcart'")['ValuePay']??'')==='onauto'): ?>
     <form method="post" onsubmit="return confirm('تأیید خودکار قدیمی خاموش شود؟')">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
       <button class="btn btn-ghost" name="action" value="stop_legacy">خاموش کردن تأیید قدیمی بدون بررسی</button>
     </form>
     <?php endif; ?>
-    <form method="post">
+</div>
+    <form data-vp="confirm ocr" method="post">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="save">
-    <details open><summary>دریافت و تأیید پرداخت</summary>
+    <details open data-vp="confirm"><summary>دریافت و تأیید پرداخت</summary>
       <label><input type="checkbox" name="deposit_api_enabled" value="1" <?= $on('deposit_api_enabled') ?>> دریافت واریز از ViraPay (API)</label><br>
       <label><input type="checkbox" name="deposit_shadow" value="1" <?= $on('deposit_shadow') ?>> حالت سایه (فقط ثبت تصمیم، بدون تأیید)</label><br>
       <label><input type="checkbox" name="deposit_auto" value="1" <?= $on('deposit_auto') ?>> تأیید خودکار</label><br>
@@ -184,15 +203,16 @@ $tok = (string) $s['deposit_api_token'];
       <?php endforeach; ?>
       <p><small>امضای HMAC، بازهٔ زمانی ±۳۰۰ ثانیه، محدودیت نرخ، سقف حجم درخواست، جلوگیری از تکرار و قفل تأیید همیشه روشن‌اند و از این صفحه یا هیچ تنظیمی خاموش نمی‌شوند. عددهای بالا فقط می‌توانند تطبیق را سخت‌گیرتر کنند.</small></p>
       <hr>
-    </details><details><summary>خواندن رسید با هوش مصنوعی</summary>
+    </details><details open data-vp="ocr"><summary>خواندن رسید با هوش مصنوعی</summary>
       <label><input type="checkbox" name="ocr_enabled" value="1" <?= $on('ocr_enabled') ?>> خواندن خودکار رسید (OCR)</label><br>
       <label>نشانی chat/completions: <input type="url" name="ocr_endpoint" value="<?= $h($s['ocr_endpoint']) ?>" dir="ltr" style="width:340px"></label><br>
       <label>مدل: <input type="text" name="ocr_model" value="<?= $h($s['ocr_model']) ?>" dir="ltr"></label><br>
       <label>کلید (خالی = بدون تغییر<?= $s['ocr_key'] !== '' ? '، ذخیره شده' : '' ?>): <input type="password" name="ocr_key" value="" autocomplete="off" dir="ltr"></label><br>
       <label>کمترین اطمینان: <input type="number" step="0.05" min="0.7" max="1" name="ocr_min_conf" value="<?= $h($s['ocr_min_conf']) ?>" dir="ltr" style="width:80px"></label><br>
     </details>
-      <button class="btn btn-primary" type="submit">ذخیره</button>
+      <button class="btn btn-primary" type="submit">ذخیره تنظیمات تأیید و تشخیص رسید</button>
     </form>
+<div data-vp="accounts">
     <hr>
     <h3 id="accounts">حساب‌های بانکی</h3>
     <p>این شماره‌های اختیاری فقط برای همان کارت بانکی به مشتری نشان داده می‌شوند. شماره حساب کامل (۵ تا ۳۴ رقم، با فاصله یا خط تیره) و شبای ۲۴ رقمی معتبر (با IR یا بدون آن) را وارد کنید. برای پاک کردن هر مقدار، فیلد آن را خالی و ذخیره کنید. کارت جدید را از منوی کارت‌به‌کارت ربات ثبت کنید.</p>
@@ -208,6 +228,8 @@ $tok = (string) $s['deposit_api_token'];
       <button class="btn btn-primary" type="submit">ذخیره این کارت</button>
     </form>
     <?php endforeach; ?>
+</div>
+<div data-vp="connect">
     <hr><h3>اتصال گوشی و مدیریت کلیدها</h3>
     <form method="post" style="display:inline">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="show_qr">
@@ -223,7 +245,9 @@ $tok = (string) $s['deposit_api_token'];
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="rotate_secret"><input type="hidden" name="confirm" value="1">
       <button class="btn btn-ghost" type="submit">بازتولید کلید پیامک</button>
     </form>
+</div>
     <?php endif; ?>
+<div data-vp="connect">
     <?php if ($qrSvg !== null): ?>
       <div style="margin-top:12px;background:#fff;display:inline-block;padding:8px"><?= $qrSvg ?></div>
       <p>نشانی وب‌هوک و توکن با اسکن این QR در ویراپی پر می‌شوند.</p>
@@ -231,9 +255,11 @@ $tok = (string) $s['deposit_api_token'];
     <?php elseif ($qrJson !== null): ?>
       <p>ساخت QR ممکن نشد.</p>
     <?php endif; ?>
+</div>
   </div>
 </div>
 
+<div data-vp="reports">
 <div class="card fade-up d1" style="margin-top:14px">
   <div class="card-head"><div class="card-title">آخرین واریزها</div></div>
   <div class="card-body" style="overflow-x:auto"><table class="table"><thead><tr><th>#</th><th>زمان پیامک</th><th>مبلغ (ریال)</th><th>منبع</th><th>وضعیت</th><th>فاکتور</th></tr></thead><tbody>
@@ -251,4 +277,21 @@ $tok = (string) $s['deposit_api_token'];
   <?php endforeach; ?>
   </tbody></table></div>
 </div>
+</div>
+<script>
+(()=>{
+ const links=[...document.querySelectorAll('.vp-nav a')];
+ function show(part){
+  if(!links.some(link=>link.hash==='#'+part))part='overview';
+  document.querySelectorAll('[data-vp]').forEach(el=>el.hidden=!el.dataset.vp.split(' ').includes(part));
+  links.forEach(link=>link.hash==='#'+part?link.setAttribute('aria-current','page'):link.removeAttribute('aria-current'));
+ }
+ addEventListener('hashchange',()=>show(location.hash.slice(1)));
+ document.addEventListener('invalid',e=>{
+  const box=e.target.closest('details[data-vp]');
+  if(box){box.open=true;show(box.dataset.vp)}
+ },true);
+ show(<?= $qrJson!==null?"'connect'":"location.hash.slice(1)" ?>);
+})();
+</script>
 <?php include __DIR__ . '/inc/layout_foot.php';
