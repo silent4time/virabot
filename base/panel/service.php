@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/inc/service_value.php';
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
@@ -56,6 +57,8 @@ include __DIR__ . '/inc/layout_head.php';
     <form method="GET" id="srvForm" class="toolbar-end">
       <select name="status" class="select" style="width:auto" onchange="document.getElementById('srvForm').submit()">
         <option value=""><?= $textbotlang['panel']['serviceColUser'] ?></option>
+        <option value="paid" <?= $status === 'paid' ? 'selected' : '' ?>>پرداخت شده</option>
+        <option value="unpaid" <?= $status === 'unpaid' ? 'selected' : '' ?>>پرداخت نشده</option>
         <option value="done" <?= $status === 'done' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceColType'] ?></option>
         <option value="pending" <?= $status === 'pending' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceColService'] ?></option>
         <option value="reject" <?= $status === 'reject' ? 'selected' : '' ?>><?= $textbotlang['panel']['serviceColStatus'] ?></option>
@@ -108,6 +111,7 @@ include __DIR__ . '/inc/layout_head.php';
           $i = $offset + 1;
           foreach ($services as $s):
             $stMap = [
+              'paid' => ['tag-ok','پرداخت شده'], 'unpaid' => ['tag-warn','پرداخت نشده'],
               'done' => ['tag-ok', $textbotlang['panel']['serviceStatusDone']],
               'pending' => ['tag-warn', $textbotlang['panel']['serviceStatusWaiting']],
               'reject' => ['tag-no', $textbotlang['panel']['serviceStatusRejected']],
@@ -122,7 +126,7 @@ include __DIR__ . '/inc/layout_head.php';
                 <?= !empty($s['username']) ? '<span class="cm" style="color:var(--ac)">@' . htmlspecialchars(trunc($s['username'], 18)) . '</span>' : '<span class="cf">—</span>' ?>
               </td>
               <td style="font-size:.82rem;color:var(--text2)"><?= htmlspecialchars($typeLabel) ?></td>
-              <td class="cn" style="font-size:.82rem"><?= htmlspecialchars(trunc($s['value'] ?? '—', 20)) ?></td>
+              <td style="font-size:.85rem;white-space:normal;min-width:9rem"><?= htmlspecialchars(vb_service_value($s),ENT_QUOTES,"UTF-8") ?></td>
               <td class="cn cs"><?= number_format((int) ($s['price'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['serviceDetailDate'] ?></span></td>
               <td class="cf"><?= safe_date($s['time'] ?? null, 'Y/m/d') ?></td>
               <td><span class="tag <?= $cls ?>"><?= $lbl ?></span></td>

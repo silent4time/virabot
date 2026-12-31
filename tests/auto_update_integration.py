@@ -163,7 +163,25 @@ def main():
     db_assertions(args.app, "SELECT enabled FROM card_number WHERE namecard='ci-fixture'", 1)
     php(args.app, "-r", """require 'config.php';
         $pdo->exec("INSERT INTO admin(id_admin,username,password,rule) VALUES ('712345','fixture-admin','disabled','administrator')");""")
-    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health"):
+    for kind in ("marzban","pasarguard","eylan","Manualsale","nvpanel"):
+        php(args.app, "-d", "disable_functions=curl_exec", "-r", """
+            function mv_secure_session() {}
+            $_SESSION=['admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
+            $_SERVER['REQUEST_METHOD']='POST';
+            $_SERVER['SCRIPT_NAME']='/panel/network.php';
+            $_SERVER['HTTP_HOST']='example.invalid';
+            $_POST=['_csrf'=>'fixture-csrf','action'=>'save','kind'=>$argv[1],
+                   'name'=>'fixture-'.$argv[1],'url'=>'https://example.invalid','capacity'=>'12',
+                   'inbound'=>'wireguard','login'=>'fixture','password'=>'fixture'];
+            chdir('panel');
+            require 'network.php';
+        """, kind)
+    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel LIKE 'fixture-%' AND status='disable'", 4)
+    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-nvpanel'", 0)
+    db_assertions(args.app, "SELECT inboundid FROM marzban_panel WHERE name_panel='fixture-eylan'", "wireguard")
+    icon = php(args.app, "panel/favicon.php")
+    assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
+    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service"):
         html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
             $_SESSION=['admin_user'=>'fixture-admin','flash_success'=>'fixture'];
@@ -174,11 +192,14 @@ def main():
             require $argv[1].'.php';
         """, page)
         assert b"</html>" in html, f"incomplete HTML for {page}"
+        assert b'favicon.php' in html and b'href="deposit.php"' not in html.split(b'</aside>')[0]
+        if page == "network":
+            assert b'fixture-eylan' in html and html.count(b'data-mode=') >= 16
         if page == "health":
             assert b'name="cmd" value="bale"' in html
         if page == "deposit":
             assert b'name="deposit_auto"' in html and b'name="deposit_unique_amount"' not in html
-    print("Verified ten deployed panel routes against MariaDB with the network disabled.")
+    print("Verified eleven panel routes, network registrations and favicon against MariaDB.")
     assert (args.app / "config.php").read_bytes() == config_before
     db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
     dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"

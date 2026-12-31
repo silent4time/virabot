@@ -24,6 +24,16 @@ $hosts = ['zarinpalstatus'=>'payment.zarinpal.com','statusaqayepardakht'=>'panel
     'nowpaymentstatus'=>'api.plisio.net','statusnowpayment'=>'api.nowpayments.io','statusstar'=>'api.telegram.org','balepaystatus'=>'tapi.bale.ai'];
 $methodNames = ['cart to cart','balepay','zarinpal','aqayepardakht','arze digital offline','Star Telegram','plisio','nowpayment','Currency Rial 1','Currency Rial 2','Currency Rial 3'];
 $methodMap = array_combine(array_keys($methods),$methodNames);
+$limits=array_combine(array_keys($methods),['cart','balepay','zarinpal','aqayepardakht','digitaltron','star','plisio','nowpayment','iranpay1','iranpay2','iranpay']);
+$accounts['statustarnado']='apiternado';
+$rangeKeys=[];
+foreach($limits as $suffix){
+    $rangeKeys[]='minbalance'.$suffix;
+    $rangeKeys[]='maxbalance'.$suffix;
+}
+$rangeQuery=$pdo->prepare('SELECT NamePay,ValuePay FROM PaySetting WHERE NamePay IN ('.implode(',',array_fill(0,count($rangeKeys),'?')).')');
+$rangeQuery->execute($rangeKeys);
+$ranges=$rangeQuery->fetchAll(PDO::FETCH_KEY_PAIR);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_token();
     csrf_check_post();
@@ -37,6 +47,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES (?,?,?,?)',
             [$operator['id_admin'],'gateway.'.$event,$id,time()]);
     };
+    if (isset($_POST['range'])) {
+        $low=trim((string)($_POST['min']??''));
+        $high=trim((string)($_POST['max']??''));
+        if (!preg_match('/^\d{1,12}$/D',$low) || !preg_match('/^\d{1,12}$/D',$high) || (int)$low>(int)$high) {
+            flash('error','حداقل و حداکثر پرداخت را بررسی کنید.');
+        } else {
+            $pdo->beginTransaction();
+            vb_dep_set($pdo,'minbalance'.$limits[$id],$low);
+            vb_dep_set($pdo,'maxbalance'.$limits[$id],$high);
+            $recordGateway('range');
+            $pdo->commit();
+            flash('success','محدودهٔ پرداخت '.$name.' ذخیره شد.');
+        }
+        header('Location: gateways.php');exit;
+    }
     if (isset($_POST['probe'],$hosts[$id])) {
         $ch=curl_init('https://'.$hosts[$id].'/');
         curl_setopt_array($ch,[CURLOPT_NOBODY=>true,CURLOPT_TIMEOUT=>8,CURLOPT_RETURNTRANSFER=>true]);
@@ -96,7 +121,8 @@ include __DIR__ . '/inc/layout_head.php';
 .gw-list .card{margin:0}
 .gw-list .card-body{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
 .gw-list .gw-on{color:#72d9aa}
-.gw-list .gw-vp{grid-column:1/-1}
+.gw-list .card{display:flex;flex-direction:column;min-width:0}
+.gw-list .card-body{flex:1;align-content:space-between;overflow-wrap:anywhere}
 .gw-vp p{line-height:2}
 </style>
 <?php if (!$canEdit): ?><p>فقط مدیر اصلی می‌تواند روش‌های پرداخت را ویرایش کند.</p><?php endif; ?>
@@ -105,7 +131,7 @@ include __DIR__ . '/inc/layout_head.php';
     <div class="card-head"><strong>ویراپی · تأیید واریز کارت‌به‌کارت</strong></div>
     <div class="card-body">
       <div>دریافت واریز <?= vb_dep_on($vp,'deposit_api_enabled') ? 'فعال' : 'خاموش' ?>
-        <p><?= nl2br(htmlspecialchars(vb_dep_amount_summary($vp), ENT_QUOTES, 'UTF-8')) ?></p>
+        <p><?= vb_dep_unique_cfg($vp)['on'] ? "کد یکتا" : "مبلغ کل" ?> · تنظیم از گوشی مدیر<br>آخرین همگام‌سازی <?= empty($vp["deposit_amount_synced_at"]) ? "ثبت نشده" : vb_dep_fmt_time((int)$vp["deposit_amount_synced_at"]) ?></p>
       </div>
       <a class="btn btn-primary" href="deposit.php">مشاهده و تنظیم ویراپی</a>
     </div>
@@ -135,6 +161,15 @@ include __DIR__ . '/inc/layout_head.php';
         <form method="post"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
           <button class="btn btn-ghost" name="probe">آزمون دسترسی به سرور</button>
         </form>
+        <?php endif; ?>
+        <?php if ($canEdit && !$blocked): ?>
+        <details style="width:100%"><summary>محدودهٔ پرداخت</summary>
+        <form method="post" style="display:grid;gap:8px">
+          <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
+          <?php foreach(['min'=>'حداقل','max'=>'حداکثر'] as $key=>$label): ?>
+          <label><?= $label ?> (تومان)<input class="input" type="number" required min="0" dir="ltr" name="<?= $key ?>" value="<?= htmlspecialchars($ranges[$key.'balance'.$limits[$id]]??'') ?>"></label>
+          <?php endforeach; ?><button name="range" class="btn btn-ghost">ثبت محدوده</button>
+        </form></details>
         <?php if (isset($accounts[$id])): ?>
         <details><summary>تغییر کلید پذیرنده</summary><form method="post" onsubmit="return confirm('کلید جدید جایگزین شود؟')">
           <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
