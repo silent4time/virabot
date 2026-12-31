@@ -20,7 +20,7 @@ set -euo pipefail
 GITHUB_REPO="${GITHUB_REPO:-https://github.com/silent4time/virabot.git}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
 PROJECT_NAME="virabot"
-ZIP_NAME="${PROJECT_NAME}-latest.zip"
+ZIP_NAME="${PROJECT_NAME}-update.zip"
 BACKUP_ROOT="/root/${PROJECT_NAME}-backups"
 # نام قبلی پروژه (mirza_vali Pro) — نصب‌های قدیمی با «migrate» منتقل می‌شوند
 LEGACY_NAME="mirza_vali_pro"
@@ -1861,11 +1861,7 @@ migrate_one() (
   [[ ${#files[@]} -gt 0 ]] || { err "No Apache files named ${old_site}*; cannot move safely."; exit 1; }
 
   if [[ "$dry" == "true" ]]; then
-    if probe_install "$old_dir" "${DOMAIN:-}" "${DOMAIN_MODE:-1}" "${MIRZA_HTTP_PORT:-}"; then
-      ok "Check: ${old_dir} answers on ${DOMAIN:-port ${MIRZA_HTTP_PORT:-?}} (the after-move test will work)"
-    else
-      warn "Check: could not confirm that ${old_dir} answers on ${DOMAIN:-port ${MIRZA_HTTP_PORT:-?}}"
-    fi
+    info "Preview: skipping Apache probe because it writes to the installation."
     exit 0
   fi
 
@@ -1945,7 +1941,7 @@ do_migrate() {
   mapfile -t envs < <(legacy_instances)
   if [[ ${#envs[@]} -eq 0 ]]; then
     info "No old mirza_vali Pro install found."
-    install_command
+    [[ "$dry" == true ]] || install_command
     return 0
   fi
   [[ "$dry" == "true" ]] && info "Dry run — nothing will be changed."
@@ -1986,6 +1982,11 @@ main() {
     exit $?
   fi
   need_root
+# VIRABOT_READ_ONLY_MIGRATION
+  if [[ "${1:-}" == migrate && ( "${2:-}" == --dry-run || "${2:-}" == -n ) ]]; then
+    do_migrate "$2"
+    return
+  fi
   _bootstrap_source
   # Direct commands, including the one-time bootstrap, are non-interactive.
   # Re-execution for terminal input is only needed for the menu.

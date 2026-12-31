@@ -5,6 +5,45 @@ $text_panel_admin_login_template = sprintf($textbotlang['Admin']['adminphp']['ms
 
 if (!in_array($from_id, $admin_ids))
     return;
+
+$closeReviewedNotice = static function ($chatId, $messageId) {
+    $target = ['chat_id' => $chatId, 'message_id' => $messageId];
+    $deleted = telegram('deleteMessage', $target);
+    if (empty($deleted['ok'])) {
+        telegram('editMessageReplyMarkup', $target + ['reply_markup' => '{"inline_keyboard":[]}']);
+    }
+};
+
+$panelPrompt = static function ($name, $field, $prompt) {
+    $panel = select('marzban_panel', '*', 'name_panel', $name, 'select', ['cache' => false]);
+    if (!$panel) {
+        return $prompt;
+    }
+    $value = $panel[$field] ?? '';
+    if ($field === 'protocol') {
+        $xui = select('x_ui', '*', 'codepanel', $panel['code_panel'], 'select');
+        $value = $xui['protocol'] ?? '';
+    }
+    if (in_array($field, ['password_panel', 'secret_code'], true)) {
+        $value = $value === '' ? '' : 'تنظیم شده (محرمانه)';
+    } elseif (in_array($field, ['url_panel', 'linksubx'], true)) {
+        $value = preg_replace('~^(https?://)[^/]*@~i', '$1', preg_split('/[?#]/', $value)[0]);
+    } elseif (is_array($rates = json_decode((string) $value, true))) {
+        $items = [];
+        foreach ($rates as $key => $rate) {
+            if (is_scalar($rate)) {
+                $items[] = "$key: $rate";
+            }
+        }
+        $value = implode('، ', $items);
+    }
+    $safeName = htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $safeValue = htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $current = $safeValue === '' ? 'تنظیم نشده' : "<code>$safeValue</code>";
+    $label = $field === 'name_panel' ? 'نام فعلی پنل' : "پنل <b>$safeName</b>\nمقدار فعلی";
+    return "$label: $current\n\n$prompt";
+};
+
 // Virabot 5.6.0: category tools (bulk checkbox screen, «سایر» toggle, panel default category)
 if (function_exists('virabot_psync_admin_handle') && virabot_psync_admin_handle())
     return;
@@ -3328,6 +3367,10 @@ $cfgBody2 = preg_replace(
             'show_alert' => true,
             'cache_time' => 5,
         ));
+        if ($confirmCode === 'rejected_state') {
+            $closeReviewedNotice($from_id, $message_id);
+            return;
+        }
         $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select", ['cache' => false]);
         $textconfrom = sprintf($textbotlang['Admin']['adminphp']['ok_user_admin_payment'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], number_format($Payment_report['price']));
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
@@ -3348,7 +3391,7 @@ $cfgBody2 = preg_replace(
         ));
         return;
     }
-    $Payment_report = select("Payment_report", "*", "id_order", $id_order, "select");
+    $Payment_report = select("Payment_report", "*", "id_order", $id_order, "select", ['cache' => false]);
     if ($Payment_report == false) {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
@@ -3358,8 +3401,6 @@ $cfgBody2 = preg_replace(
         ));
         return;
     }
-    update("user", "Processing_value", $Payment_report['id_user'], "id", $from_id);
-    update("user", "Processing_value_one", $id_order, "id", $from_id);
     if ($Payment_report['payment_Status'] == "reject" || $Payment_report['payment_Status'] == "paid") {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
@@ -3367,8 +3408,11 @@ $cfgBody2 = preg_replace(
             'show_alert' => true,
             'cache_time' => 5,
         ));
+        $closeReviewedNotice($from_id, $message_id);
         return;
     }
+    update("user", "Processing_value", $Payment_report['id_user'], "id", $from_id);
+    update("user", "Processing_value_one", $id_order, "id", $from_id);
     update("Payment_report", "payment_Status", "reject", "id_order", $id_order);
 
     sendmessage($from_id, $textbotlang['Admin']['Payment']['reasonRejecting'], $backadmin, 'HTML');
@@ -3999,14 +4043,14 @@ $cfgBody2 = preg_replace(
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['usernameMethod'] && $adminrulecheck['rule'] == "administrator") {
     $text_username = $textbotlang['Admin']['adminphp']['ask_select_account_user'];
-    sendmessage($from_id, $text_username, $MethodUsername, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'MethodUsername', $text_username), $MethodUsername, 'HTML');
     step('updatemethodusername', $from_id);
 } elseif ($user['step'] == "updatemethodusername") {
     update("marzban_panel", "MethodUsername", $text, "name_panel", $user['Processing_value']);
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
     if ($text == $textbotlang['keyboard']['customTextRandom'] || $text == $textbotlang['keyboard']['customTextSequential'] || $text == $textbotlang['keyboard']['agentCustomTextSequential']) {
         step('getnamecustom', $from_id);
-        sendmessage($from_id, $textbotlang['Admin']['managepanel']['customNameSend'], $backadmin, 'HTML');
+        sendmessage($from_id, $panelPrompt($user['Processing_value'], 'namecustom', $textbotlang['Admin']['managepanel']['customNameSend']), $backadmin, 'HTML');
         return;
     }
     if ($text == $textbotlang['keyboard']['usernameSequential']) {
@@ -4425,7 +4469,7 @@ $cfgBody2 = preg_replace(
     update("user", "Processing_value", $text, "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['panelName'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['managepanel']['getNameNew'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'name_panel', $textbotlang['Admin']['managepanel']['getNameNew']), $backadmin, 'HTML');
     step('GetNameNew', $from_id);
 } elseif ($user['step'] == "GetNameNew") {
     if (in_array($text, $marzban_list)) {
@@ -4441,7 +4485,7 @@ $cfgBody2 = preg_replace(
     update("user", "Processing_value", $text, "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['editPanelUrl'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['managepanel']['getUrlNew'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'url_panel', $textbotlang['Admin']['managepanel']['getUrlNew']), $backadmin, 'HTML');
     step('GeturlNew', $from_id);
 } elseif ($user['step'] == "GeturlNew") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4460,7 +4504,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "datelogin", null, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['changeUserGroup'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['err_send_panel_user_2'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'agent', $textbotlang['Admin']['adminphp']['err_send_panel_user_2']), $backadmin, 'HTML');
     step('getagentpanel', $from_id);
 } elseif ($user['step'] == "getagentpanel") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4468,7 +4512,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "agent", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['Admin']['adminphp']['btn_link_domain_sub'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_user_1'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'linksubx', $textbotlang['Admin']['adminphp']['ask_send_panel_user_1']), $backadmin, 'HTML');
     step('GeturlNewx', $from_id);
 } elseif ($user['step'] == "GeturlNewx") {
     if (!filter_var($text, FILTER_VALIDATE_URL)) {
@@ -4507,7 +4551,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "linksubx", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == "🔗 uuid admin" && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_admin'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'secret_code', $textbotlang['Admin']['adminphp']['ask_send_admin']), $backadmin, 'HTML');
     step('getuuidadmin', $from_id);
 } elseif ($user['step'] == "getuuidadmin") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4515,7 +4559,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "secret_code", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['accountCreateLimit'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['managepanel']['setLimit'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'limit_panel', $textbotlang['Admin']['managepanel']['setLimit']), $backadmin, 'HTML');
     step('getlimitnew', $from_id);
 } elseif ($user['step'] == "getlimitnew") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4523,7 +4567,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "limit_panel", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['testServiceTime'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_testservice_service_time'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'time_usertest', $textbotlang['Admin']['adminphp']['ask_send_testservice_service_time']), $backadmin, 'HTML');
     step('updatetime', $from_id);
 } elseif ($user['step'] == "updatetime") {
     if (!ctype_digit($text)) {
@@ -4535,7 +4579,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "time_usertest", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['testAccountVolume'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_testservice_service_volume'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'val_usertest', $textbotlang['Admin']['adminphp']['ask_send_testservice_service_volume']), $backadmin, 'HTML');
     step('val_usertest', $from_id);
 } elseif ($user['step'] == "val_usertest") {
     if (!ctype_digit($text)) {
@@ -4547,14 +4591,14 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "val_usertest", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['setInboundId'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_name_id'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'inboundid', $textbotlang['Admin']['adminphp']['ask_send_panel_name_id']), $backadmin, 'HTML');
     step('getinboundiid', $from_id);
 } elseif ($user['step'] == "getinboundiid") {
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ok_success_save_1'], $optionX_ui_single, 'HTML');
     update("marzban_panel", "inboundid", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['editUsername'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['managepanel']['getUsernameNew'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'username_panel', $textbotlang['Admin']['managepanel']['getUsernameNew']), $backadmin, 'HTML');
     step('GetusernameNew', $from_id);
 } elseif ($user['step'] == "GetusernameNew") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4563,7 +4607,7 @@ $cfgBody2 = preg_replace(
     update("marzban_panel", "datelogin", null, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['Admin']['adminphp']['btn_set_1'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['managepanel']['Inbound']['getProtocol'], $keyboardprotocol, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'protocol', $textbotlang['Admin']['managepanel']['Inbound']['getProtocol']), $keyboardprotocol, 'HTML');
     step('getprotocolx_ui', $from_id);
 } elseif ($user['step'] == "getprotocolx_ui") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4577,7 +4621,7 @@ $cfgBody2 = preg_replace(
         sendmessage($from_id, "توکن ViraNet را در ربات نفرستید. تعویض فقط با <code>sudo virabot nvpanel-setup</code> و تأیید yes است.", $keyboardadmin, 'HTML');
         return;
     }
-    sendmessage($from_id, $textbotlang['Admin']['managepanel']['getPasswordNew'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'password_panel', $textbotlang['Admin']['managepanel']['getPasswordNew']), $backadmin, 'HTML');
     step('GetpaawordNew', $from_id);
 } elseif ($user['step'] == "GetpaawordNew") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -5787,8 +5831,7 @@ $cfgBody2 = preg_replace(
         ));
         return;
     }
-    $Payment_report = select("Payment_report", "*", "id_order", $id_order, "select");
-    update("user", "Processing_value", $id_order, "id", $from_id);
+    $Payment_report = select("Payment_report", "*", "id_order", $id_order, "select", ['cache' => false]);
     if ($Payment_report['payment_Status'] == "paid" || $Payment_report['payment_Status'] == "reject") {
         $ff = telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
@@ -5796,8 +5839,10 @@ $cfgBody2 = preg_replace(
             'show_alert' => true,
             'cache_time' => 5,
         ));
+        $closeReviewedNotice($from_id, $message_id);
         return;
     }
+    update("user", "Processing_value", $id_order, "id", $from_id);
     update("Payment_report", "payment_Status", "paid", "id_order", $id_order);
 
     sendmessage($from_id, $textbotlang['Admin']['manageUser']['addBalanceUserDesc'], $backadmin, 'html');
@@ -6603,6 +6648,7 @@ $cfgBody2 = preg_replace(
             'show_alert' => true,
             'cache_time' => 5,
         ));
+        $closeReviewedNotice($from_id, $message_id);
         return;
     }
     step("descriptionsrequsts", $from_id);
@@ -6626,6 +6672,7 @@ $cfgBody2 = preg_replace(
             'show_alert' => true,
             'cache_time' => 5,
         ));
+        $closeReviewedNotice($from_id, $message_id);
         return;
     }
     $nameloc = select("invoice", "*", "username", $requestcheck['username'], "select");
@@ -6701,7 +6748,6 @@ $cfgBody2 = preg_replace(
     }
 } elseif (preg_match('/remoceserviceadminmanual-(\w+)/', $datain, $dataget)) {
     $id_invoice = $dataget[1];
-    update("user", "Processing_value", $id_invoice, "id", $from_id);
     $invoice = select("invoice", "*", "id_invoice", $id_invoice, "select");
     $requestcheck = select("cancel_service", "*", "username", $invoice['username'], "select");
     if ($requestcheck['status'] == "accept" || $requestcheck['status'] == "reject") {
@@ -6711,8 +6757,10 @@ $cfgBody2 = preg_replace(
             'show_alert' => true,
             'cache_time' => 5,
         ));
+        $closeReviewedNotice($from_id, $message_id);
         return;
     }
+    update("user", "Processing_value", $id_invoice, "id", $from_id);
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
     vb_sync_remove_user($ManagePanel, $invoice['Service_location'], $requestcheck['username']);
     update("cancel_service", "status", "accept", "username", $requestcheck['username']);
@@ -6857,7 +6905,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "cardpayment", "1");
     update("setting", "showcard", "1");
 } elseif ($text == $textbotlang['keyboard']['renewalMethod'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['users']['selectoption'], $Methodextend, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'Methodextend', $textbotlang['users']['selectoption']), $Methodextend, 'HTML');
     step('updateextendmethod', $from_id);
 } elseif ($user['step'] == "updateextendmethod") {
     $aarayvalid = array(
@@ -8184,7 +8232,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     $stmt->execute();
     step("home", $from_id);
 } elseif ($text == $textbotlang['keyboard']['changeLocationPrice'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_price_change'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'priceChangeloc', $textbotlang['Admin']['adminphp']['ask_send_panel_price_change']), $backadmin, 'HTML');
     step('setpricechangelocation', $from_id);
 } elseif ($user['step'] == "setpricechangelocation") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -8192,7 +8240,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("marzban_panel", "priceChangeloc", $text, "name_panel", $user['Processing_value']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['extraVolumePrice'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_price_volume_1'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'priceextravolume', $textbotlang['Admin']['adminphp']['ask_send_panel_price_volume_1']), $backadmin, 'HTML');
     step('GetPriceExtra', $from_id);
 } elseif ($user['step'] == "GetPriceExtra") {
     if (!ctype_digit($text)) {
@@ -8225,7 +8273,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "Processing_value", $userdata['namepanel'], "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['customVolumePrice'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_price_volume_2'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'pricecustomvolume', $textbotlang['Admin']['adminphp']['ask_send_panel_price_volume_2']), $backadmin, 'HTML');
     step('GetPricecustomvo', $from_id);
 } elseif ($user['step'] == "GetPricecustomvo") {
     if (!ctype_digit($text)) {
@@ -8258,7 +8306,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "Processing_value", $userdata['namepanel'], "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['extraTimePrice'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_price_time_1'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'priceextratime', $textbotlang['Admin']['adminphp']['ask_send_panel_price_time_1']), $backadmin, 'HTML');
     step('GetPricetimeextra', $from_id);
 } elseif ($user['step'] == "GetPricetimeextra") {
     if (!ctype_digit($text)) {
@@ -8291,7 +8339,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "Processing_value", $userdata['namepanel'], "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['customTimePrice'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_price_time_2'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'pricecustomtime', $textbotlang['Admin']['adminphp']['ask_send_panel_price_time_2']), $backadmin, 'HTML');
     step('GetPriceExtratime', $from_id);
 } elseif ($user['step'] == "GetPriceExtratime") {
     if (!ctype_digit($text)) {
@@ -8664,7 +8712,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     step("home", $from_id);
     update("PaySetting", "ValuePay", $text, "NamePay", "maxbalanceiranpay");
 } elseif ($text == $textbotlang['keyboard']['minCustomVolume'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_user_volume_1'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'mainvolume', $textbotlang['Admin']['adminphp']['ask_send_panel_user_volume_1']), $backadmin, 'HTML');
     step('GetmaineExtra', $from_id);
 } elseif ($user['step'] == "GetmaineExtra") {
     if (!ctype_digit($text)) {
@@ -8691,7 +8739,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "Processing_value", $userdata['namepanel'], "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['maxCustomVolume'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_user_volume_2'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'maxvolume', $textbotlang['Admin']['adminphp']['ask_send_panel_user_volume_2']), $backadmin, 'HTML');
     step('GetmaxeExtra', $from_id);
 } elseif ($user['step'] == "GetmaxeExtra") {
     if (!ctype_digit($text)) {
@@ -8718,7 +8766,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "Processing_value", $userdata['namepanel'], "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['minCustomTime'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_user_time_1'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'maintime', $textbotlang['Admin']['adminphp']['ask_send_panel_user_time_1']), $backadmin, 'HTML');
     step('Getmaintime', $from_id);
 } elseif ($user['step'] == "Getmaintime") {
     if (!ctype_digit($text)) {
@@ -8745,7 +8793,7 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
     update("user", "Processing_value", $userdata['namepanel'], "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['maxCustomTime'] && $adminrulecheck['rule'] == "administrator") {
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_user_time_2'], $backadmin, 'HTML');
+    sendmessage($from_id, $panelPrompt($user['Processing_value'], 'maxtime', $textbotlang['Admin']['adminphp']['ask_send_panel_user_time_2']), $backadmin, 'HTML');
     step('Getmaxtime', $from_id);
 } elseif ($user['step'] == "Getmaxtime") {
     if (!ctype_digit($text)) {
