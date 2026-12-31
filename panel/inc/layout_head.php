@@ -5,20 +5,31 @@ $activeNav = $activeNav ?? '';
 $showPageHead = $showPageHead ?? true;
 $currentUser = $_SESSION['admin_user'] ?? $textbotlang['panel']['layoutDefaultAdminName'];
 $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
+$navRole = db_fetch($pdo,'SELECT rule FROM admin WHERE username=?',[$currentUser])['rule']??'';
+$navOwner = $navRole==='administrator';
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0F172A" id="mtc">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title><?= $textbotlang['panel']['layoutBrandName'] ?></title>
+  <title><?= htmlspecialchars($pageTitle) ?> · ویرابات</title>
   <link rel="stylesheet" href="css/style.css?v=20261011b">
   <link rel="stylesheet" href="css/virabot.css">
+  <style>
+  .sidebar details>summary::-webkit-details-marker{display:none}
+  .sidebar details>a.nav-item{padding-inline-start:24px}
+  .sidebar .nav-label{font-size:14px}
+  .sidebar .nav-item:not(.active):not(:hover){color:#dcd7cc}
+  .content,.main,.card{min-width:0}
+  .content :focus-visible,.sidebar :focus-visible{outline:2px solid #e7bb4a;outline-offset:3px}
+  @media(max-width:680px){.content input,.content textarea,.content select{max-width:100%;font-size:16px}.content .btn{min-height:44px}.page-head h1{font-size:1.25rem}.content .card-body{overflow-x:auto}}
+  </style>
   <script>
     (function () {
       var t = localStorage.getItem('panel-theme') || 'navy';
@@ -120,6 +131,11 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('package') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionSystem'] ?></span>
           </a>
+          <details <?= in_array($activeNav,['cards','gateways','viraypay','reports','receipts','payment'],true)?'open':'' ?>>
+          <summary class="nav-item" style="cursor:pointer"><span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">مدیریت مالی ▾</span></summary>
+          <?php if ($navOwner) foreach(['reports'=>'گزارش مالی','receipts'=>'رسیدهای منتظر','cards'=>'کارت‌های بانکی'] as $route=>$label): ?>
+          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-label"><?= $label ?></span></a>
+          <?php endforeach; ?>
           <a href="payment.php" class="nav-item <?= $activeNav === 'payment' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitlePayment'] ?>">
             <span class="nav-icon"><?= icon('card') ?></span><span
@@ -134,6 +150,10 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">ویراپی</span>
           </a>
           <?php endif; ?>
+          </details>
+          <?php if ($navOwner) foreach(['network'=>'پنل‌های شبکه','team'=>'مدیران و فروش','messages'=>'متن‌های ربات','health'=>'عملیات و اعلان‌ها'] as $route=>$label): ?>
+          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-icon"><?= icon('settings') ?></span><span class="nav-label"><?= $label ?></span></a>
+          <?php endforeach; unset($route,$label); ?>
           <a href="keyboard.php" class="nav-item <?= $activeNav === 'keyboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleKeyboard'] ?>">
             <span class="nav-icon">
@@ -159,7 +179,7 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
           <div class="user-mono"><?= htmlspecialchars($initials) ?></div>
           <div class="user-info">
             <div class="uname"><?= htmlspecialchars($currentUser) ?></div>
-            <div class="urole"><?= $textbotlang['panel']['layoutMobileMenuLabel'] ?></div>
+              <div class="urole"><?= ['administrator'=>'مدیر اصلی','Seller'=>'فروشنده','support'=>'پشتیبان'][$navRole]??'مدیر محدود' ?></div>
           </div>
         </div>
       </div>
@@ -171,12 +191,13 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
           <button class="icon-btn menu-toggle" onclick="openSidebar()"><?= icon('menu', 18) ?></button>
           <button class="icon-btn sb-toggle" onclick="toggleSidebar()"><?= icon('menu', 17) ?></button>
           <div>
-            <div class="topbar-title"><?= htmlspecialchars($pageTitle) ?></div>
-            <div class="crumb"><span><?= $textbotlang['panel']['layoutPageTitleSuffix'] ?></span><span
-                style="opacity:.4;margin:0 3px">/</span><span><?= htmlspecialchars($pageTitle) ?></span></div>
+          <div class="topbar-title"><?= $showPageHead?'ویرابات':htmlspecialchars($pageTitle) ?></div>
           </div>
         </div>
         <div class="topbar-tools">
+        <?php if($navOwner && $activeNav==='dashboard'): ?>
+        <a class="btn btn-ghost" href="receipts.php">رسیدهای منتظر · <?= db_count($pdo,"SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting' AND Payment_Method IN ('cart to cart','arze digital offline')") ?></a>
+        <?php endif; ?>
           <a href="settings.php" class="icon-btn"
             title="<?= $textbotlang['panel']['layoutPageTitleSettings'] ?>"><?= icon('settings', 16) ?></a>
           <a href="logout.php" class="icon-btn"

@@ -2,7 +2,8 @@
 require_once __DIR__ . '/inc/config.php';
 require_auth();
 require_once __DIR__ . '/../deposit.php';
-$operator = db_fetch($pdo, 'SELECT rule FROM admin WHERE username = ?', [$_SESSION['admin_user']]);
+if (is_file(__DIR__.'/../jdf.php')) require_once __DIR__.'/../jdf.php';
+$operator = db_fetch($pdo, 'SELECT id_admin,rule FROM admin WHERE username = ?', [$_SESSION['admin_user']]);
 $canEdit = ($operator['rule'] ?? '') === 'administrator';
 $methods = [
     'Cartstatus' => ['کارت‌به‌کارت', 'oncard', 'offcard'],
@@ -11,7 +12,18 @@ $methods = [
     'statusaqayepardakht' => ['آقای پرداخت', 'onaqayepardakht', 'offaqayepardakht'],
     'digistatus' => ['ارز دیجیتال آفلاین', 'ondigi', 'offdigi'],
     'statusstar' => ['ستارهٔ تلگرام', '1', '0'],
+    'nowpaymentstatus'=>['Plisio','onnowpayment','offnowpayment'],
+    'statusnowpayment'=>['NOWPayments','1','0'],
+    'statusSwapWallet'=>['SwapWallet','onSwapinoBot','offSwapinoBot'],
+    'statustarnado'=>['ترنادو','onternado','offternado'],
+    'statusiranpay3'=>['ایران پی','oniranpay3','offiranpay3'],
 ];
+$accounts = ['balepaystatus'=>'merchant_balepay','zarinpalstatus'=>'merchant_zarinpal',
+    'statusaqayepardakht'=>'merchant_id_aqayepardakht','nowpaymentstatus'=>'apinowpayment','statusnowpayment'=>'marchent_tronseller'];
+$hosts = ['zarinpalstatus'=>'payment.zarinpal.com','statusaqayepardakht'=>'panel.aqayepardakht.ir',
+    'nowpaymentstatus'=>'api.plisio.net','statusnowpayment'=>'api.nowpayments.io','statusstar'=>'api.telegram.org','balepaystatus'=>'tapi.bale.ai'];
+$methodNames = ['cart to cart','balepay','zarinpal','aqayepardakht','arze digital offline','Star Telegram','plisio','nowpayment','Currency Rial 1','Currency Rial 2','Currency Rial 3'];
+$methodMap = array_combine(array_keys($methods),$methodNames);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_token();
     csrf_check_post();
@@ -21,6 +33,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit('اجازهٔ تغییر این درگاه را ندارید.');
     }
     [$name, $on, $off] = $methods[$id];
+    $recordGateway = static function(string $event) use ($pdo,$operator,$id) {
+        db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES (?,?,?,?)',
+            [$operator['id_admin'],'gateway.'.$event,$id,time()]);
+    };
+    if (isset($_POST['probe'],$hosts[$id])) {
+        $ch=curl_init('https://'.$hosts[$id].'/');
+        curl_setopt_array($ch,[CURLOPT_NOBODY=>true,CURLOPT_TIMEOUT=>8,CURLOPT_RETURNTRANSFER=>true]);
+        $ok=curl_exec($ch)!==false && curl_getinfo($ch,CURLINFO_HTTP_CODE)>0;
+        curl_close($ch);
+        $recordGateway($ok?'ok':'failed');
+        flash($ok?'success':'error',$name.($ok?' پاسخ HTTPS داد. اعتبار کلید بررسی نشده است.':' پاسخ نداد. اتصال سرور را بررسی کنید.'));
+        header('Location: gateways.php'); exit;
+    }
+    if (isset($_POST['credential'],$accounts[$id])) {
+        $secret=trim((string)$_POST['credential']);
+        if (!preg_match('/^[a-zA-Z0-9._:=+\/-]{5,250}$/D',$secret)) {
+            flash('error','قالب کلید پذیرنده معتبر نیست.');
+        } else {
+            vb_dep_set($pdo,$accounts[$id],$secret);
+            $recordGateway('credential');
+            flash('success','اطلاعات پذیرنده ذخیره شد.');
+        }
+        header('Location: gateways.php'); exit;
+    }
     $target = $_POST['target'] ?? null;
     if (!in_array($target, [$on, $off], true)) {
         http_response_code(400);
@@ -30,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt = $pdo->prepare('UPDATE PaySetting SET ValuePay = ? WHERE NamePay = ? AND ValuePay = ?');
     $stmt->execute([$target, $id, $target === $on ? $off : $on]);
     if ($stmt->rowCount()) {
+        $recordGateway($target===$on?'enabled':'disabled');
         flash('success', $name . ($target === $on ? ' فعال شد.' : ' غیرفعال شد.'));
     } else {
         flash('warning', 'وضعیت تغییر کرده است. مقدار فعلی را بررسی کنید.');
@@ -41,6 +78,14 @@ $query = $pdo->prepare('SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay I
 $query->execute(array_keys($methods));
 $states = $query->fetchAll(PDO::FETCH_KEY_PAIR);
 $vp = vb_dep_settings($pdo, true);
+$today=bot_date('Y/m/d');
+$stats=[];
+foreach(db_fetchAll($pdo,"SELECT Payment_Method,
+SUM(CASE WHEN payment_Status='paid' AND time LIKE ? THEN 1 ELSE 0 END) AS paid,
+SUM(CASE WHEN payment_Status='paid' AND time LIKE ? THEN price ELSE 0 END) AS amount,
+MAX(CASE WHEN payment_Status='paid' THEN time END) AS last_ok,
+MAX(CASE WHEN payment_Status='reject' THEN time END) AS last_reject FROM Payment_report GROUP BY Payment_Method",[$today.'%',$today.'%']) as $stat)
+    $stats[$stat['Payment_Method']]=$stat;
 $pageTitle = 'تنظیمات درگاه‌ها';
 $pageLede = 'وضعیت نمایش روش‌های پرداخت در ربات‌ها. فعال بودن یک روش، اتصال موفق به درگاه را تضمین نمی‌کند.';
 $activeNav = 'gateways';
@@ -82,7 +127,21 @@ include __DIR__ . '/inc/layout_head.php';
             <button type="submit" class="btn btn-ghost" name="target" value="<?= $enabled ? $off : $on ?>"><?= $enabled ? 'غیرفعال کردن' : 'فعال کردن' ?></button>
           </form>
         <?php endif; ?>
-        <?php if ($id === 'Cartstatus' && $canEdit): ?><a href="deposit.php#accounts">شماره حساب و شبا</a><?php endif; ?>
+        <?php $info=$stats[$methodMap[$id]]??[]; ?>
+        <div style="width:100%;line-height:2">فاکتور پرداخت‌شدهٔ امروز <?= (int)($info['paid']??0) ?> · <?= number_format((float)($info['amount']??0)) ?> تومان<br>
+        آخرین فاکتور موفق <?= htmlspecialchars($info['last_ok']??'—') ?><br>آخرین فاکتور ردشده <?= htmlspecialchars($info['last_reject']??'—') ?></div>
+        <?php if ($id === 'Cartstatus' && $canEdit): ?><a href="cards.php">مدیریت کارت‌ها</a><?php endif; ?>
+        <?php if ($canEdit && !$blocked && isset($hosts[$id])): ?>
+        <form method="post"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
+          <button class="btn btn-ghost" name="probe">آزمون دسترسی به سرور</button>
+        </form>
+        <?php if (isset($accounts[$id])): ?>
+        <details><summary>تغییر کلید پذیرنده</summary><form method="post" onsubmit="return confirm('کلید جدید جایگزین شود؟')">
+          <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
+          <input type="password" autocomplete="new-password" name="credential" placeholder="کلید جدید" dir="ltr" required maxlength="250">
+          <button class="btn btn-primary">ذخیره</button>
+        </form></details>
+        <?php endif; endif; ?>
       </div>
     </section>
   <?php endforeach; ?>

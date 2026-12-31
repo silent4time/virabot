@@ -258,6 +258,8 @@ function vb_dep_migrate(PDO $pdo): array
 {
     $done = [];
     $mysql = vb_dep_is_mysql($pdo);
+    $logId = $mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_panel_log (id $logId, actor VARCHAR(50), event VARCHAR(80), reference VARCHAR(100), created BIGINT)");
     if ($mysql) {
         $ddl = [
             "CREATE TABLE IF NOT EXISTS deposit_events (
@@ -317,7 +319,7 @@ function vb_dep_migrate(PDO $pdo): array
         }
     }
     if (vb_dep_has_table($pdo, 'card_number')) {
-        foreach (vb_dep_card_detail_columns() as $col => $type) {
+            foreach (vb_dep_card_detail_columns() + ['enabled' => 'INTEGER NOT NULL DEFAULT 1'] as $col => $type) {
             if (!vb_dep_has_column($pdo, 'card_number', $col)) {
                 $pdo->exec('ALTER TABLE card_number ADD ' . $col . ' ' . $type);
                 $done[] = 'card_number.' . $col;
@@ -840,7 +842,7 @@ function vb_dep_store_notice(PDO $pdo, string $order_id, $chatId, $sendResult): 
 }
 
 /** Auto-confirmed after a notice was sent: edit every stored notice and drop its buttons. */
-function vb_dep_close_notices(PDO $pdo, string $order_id): int
+function vb_dep_close_notices(PDO $pdo, string $order_id, ?string $decision = null): int
 {
     $n = 0;
     try {
@@ -848,7 +850,9 @@ function vb_dep_close_notices(PDO $pdo, string $order_id): int
         $st->execute([$order_id]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             if (function_exists('Editmessagetext')) {
-                Editmessagetext($r['chat_id'], (int) $r['message_id'], vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id)), json_encode(['inline_keyboard' => []]));
+                $label = $decision === null ? vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id))
+                    : $decision . ' · ' . htmlspecialchars($order_id);
+                Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
                 $n++;
             }
         }
@@ -953,7 +957,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     global $pdo, $textbotlang, $setting;
     $by = in_array($ctx['by'] ?? 'admin', ['auto', 'legacy_auto'], true) ? (string) $ctx['by'] : 'admin';
     $legacy = $by === 'legacy_auto';
-    $noChat = $by !== 'admin';                 // U7: cron/API have no Telegram/Bale message to edit
+    $noChat = $by !== 'admin' || !empty($ctx['web']);
     $depositId = (int) ($ctx['deposit_id'] ?? 0);
     $res = function ($code, $direct = null, $extra = []) {
         return array_merge(['ok' => $code === 'confirmed', 'code' => $code, 'direct' => $direct], $extra);
@@ -978,7 +982,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     if ($by === 'auto' && (string) $row['Payment_Method'] !== 'cart to cart') {
         return $res('rejected_state');
     }
-    if ($legacy && ($st !== 'waiting' || !in_array((string) $row['Payment_Method'], ['cart to cart', 'arze digital offline'], true))) {
+    if (($legacy || !empty($ctx['web'])) && ($st !== 'waiting' || !in_array((string) $row['Payment_Method'], ['cart to cart', 'arze digital offline'], true))) {
         return $res('rejected_state');
     }
     if (vb_dep_blocked_by_pending_purchase($pdo, $row)) {
@@ -998,7 +1002,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     try {
         $allowed = $by === 'auto'
             ? "payment_Status IN ('Unpaid','waiting')"
-            : ($legacy ? "payment_Status = 'waiting'"
+            : (($legacy || !empty($ctx['web'])) ? "payment_Status = 'waiting'"
                 : "(payment_Status IS NULL OR payment_Status NOT IN ('paid','reject'))"); // admin: same set as admin.php:3316
         $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', confirmed_by = ?, deposit_id = ? WHERE id_order = ? AND $allowed");
         $claim->execute([$by, $by === 'auto' ? $depositId : null, $order_id]);
@@ -1146,6 +1150,9 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     if ($by === 'auto') {
         vb_dep_close_notices($pdo, $order_id);
     } else {
+        if (!$legacy && !empty($ctx['web'])) {
+            vb_dep_close_notices($pdo, $order_id, '✅ تأیید مدیر از پنل');
+        }
         if ($legacy) {
             vb_dep_close_notices($pdo, $order_id);
         }

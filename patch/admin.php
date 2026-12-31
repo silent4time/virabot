@@ -3376,6 +3376,9 @@ $cfgBody2 = preg_replace(
         Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
         return;
     }
+    if ($confirmCode === 'confirmed') {
+        vb_dep_close_notices($pdo, (string)$order_id, '✅ تأیید مدیر');
+    }
     if ($confirmCode === 'fulfil_failed') {
         sendmessage($from_id, vb_dep_t('deposit_fulfil_failed_admin', htmlspecialchars((string) $order_id), !empty($confirmResult['compensated']) ? vb_dep_t('deposit_fulfil_reverted') : vb_dep_t('deposit_fulfil_kept')), null, 'HTML');
         return;
@@ -3414,10 +3417,11 @@ $cfgBody2 = preg_replace(
     update("user", "Processing_value", $Payment_report['id_user'], "id", $from_id);
     update("user", "Processing_value_one", $id_order, "id", $from_id);
     update("Payment_report", "payment_Status", "reject", "id_order", $id_order);
+    vb_dep_close_notices($pdo, (string)$id_order, 'رد مدیر');
 
     sendmessage($from_id, $textbotlang['Admin']['Payment']['reasonRejecting'], $backadmin, 'HTML');
     step('reject-dec', $from_id);
-    Editmessagetext($from_id, $message_id, $text_inline, null);
+    $closeReviewedNotice($from_id, $message_id);
 } elseif ($user['step'] == "reject-dec") {
     $Payment_report = select("Payment_report", "*", "id_order", $user['Processing_value_one'], "select");
     update("Payment_report", "dec_not_confirmed", $text, "id_order", $user['Processing_value_one']);

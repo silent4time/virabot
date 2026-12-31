@@ -21,6 +21,7 @@ $qrSvg = null;
 $qrJson = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_token();
     csrf_check_post();
     $act = (string) ($_POST['action'] ?? '');
     if (!$isOwner) {
@@ -29,14 +30,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
     $s = vb_dep_settings($pdo, true);
-    if ($act === 'save') {
+    if ($act === 'stop_legacy') {
+        vb_dep_set($pdo, 'autoconfirmcart', 'offauto');
+        flash('success','تأیید بدون بررسی خاموش شد. تأیید ویراپی را جداگانه تنظیم کنید.');
+    } elseif ($act === 'save') {
         $onoff = function ($k) {
             return !empty($_POST[$k]) ? 'on' : 'off';
         };
         $auto = $onoff('deposit_auto');
         $legacy = db_fetch($pdo, "SELECT ValuePay FROM PaySetting WHERE NamePay = 'autoconfirmcart'");
         if ($auto === 'on' && ($legacy['ValuePay'] ?? '') === 'onauto') {
-            flash('error', '«تأیید خودکار بدون بررسی» قدیمی روشن است؛ اول آن را از ربات خاموش کنید. این دو با هم روشن نمی‌شوند.');
+            flash('error', 'ابتدا تأیید خودکار بدون بررسی را از بالای همین صفحه خاموش کنید.');
             header('Location: deposit.php');
             exit;
         }
@@ -149,6 +153,12 @@ $tok = (string) $s['deposit_api_token'];
     <?php if (!vb_dep_cron_healthy($s, time())): ?><div class="alert alert-danger">کران واریز در ۲ دقیقهٔ گذشته اجرا نشده است. این کران باید هر دقیقه اجرا شود (OCR رسید و تطبیق واریز با آن انجام می‌شود). یک بار پنل مدیریت ربات را باز کنید تا کران‌ها ثبت شوند، یا این خط را در crontab بگذارید: <code dir="ltr"><?= $h(vb_dep_cron_line((string) $domainhosts)) ?></code></div><?php endif; ?>
     <p>تا آزمون‌های خط واقعی و حالت سایه (دست‌کم ۷ روز و ۳۰ پرداخت بدون خطا) تمام نشده، «تأیید خودکار» را روشن نکنید.</p>
     <?php if ($isOwner): ?>
+    <?php if ((db_fetch($pdo,"SELECT ValuePay FROM PaySetting WHERE NamePay='autoconfirmcart'")['ValuePay']??'')==='onauto'): ?>
+    <form method="post" onsubmit="return confirm('تأیید خودکار قدیمی خاموش شود؟')">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+      <button class="btn btn-ghost" name="action" value="stop_legacy">خاموش کردن تأیید قدیمی بدون بررسی</button>
+    </form>
+    <?php endif; ?>
     <form method="post">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="save">
     <details open><summary>دریافت و تأیید پرداخت</summary>
