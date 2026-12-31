@@ -9,7 +9,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     $cmd=vp_input('action');
     if($old && $cmd==='connection'){
         $kind=$old['type']==='marzban' && (string)$old['version_panel']==='1'?'pasarguard':$old['type'];
-        if(!isset($types[$kind]) || in_array($kind,['nvpanel','Manualsale'],true))vp_done('اتصال وب برای این نوع قابل تغییر نیست.','error');
+        if(!isset($types[$kind]) || in_array($types[$kind][1],['manual','pending'],true))vp_done('اتصال قابل تغییر نیست.','error');
         try{
             $next=vp_panel_connection($kind,[
                 'url'=>vp_input('url'),'login'=>vp_input('login'),'inbound'=>vp_input('inbound'),
@@ -27,6 +27,12 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         vp_done('اطلاعات اتصال جایگزین شد. آزمون اتصال را اجرا کنید.');
     }
     if ($old && in_array($cmd,['probe','sync'],true)) {
+        if($old['type']==='nvpanel'){
+            if($cmd!=='probe')vp_done('همگام‌سازی کاربران برای ویرانت پشتیبانی نمی‌شود.','error');
+            $ok=vp_nv_authenticated($old);
+            vp_audit($ok?'panel.probe.ok':'panel.probe.failed',$id);
+            vp_done($ok?'توکن و اتصال ویرانت تأیید شد.':'اتصال ویرانت تأیید نشد.',$ok?'success':'error');
+        }
         require_once __DIR__.'/../panels.php';
         require_once __DIR__.'/../Marzban.php';
         require_once __DIR__.'/../panel_sync.php';
@@ -62,6 +68,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         'status_extend'=>'on_extend','subvip'=>'offsubvip','changeloc'=>'offchangeloc','on_hold_test'=>'0'];
         foreach(['priceextravolume'=>4000,'priceextratime'=>4000,'pricecustomvolume'=>4000,'pricecustomtime'=>4000,'mainvolume'=>1,'maintime'=>1,'maxvolume'=>1000,'maxtime'=>1000,'customvolume'=>0] as $key=>$v)
             $values[$key]=json_encode(array_fill_keys(['f','n','n2'],(string)$v));
+        if($kind==='nvpanel')$values=array_replace($values,['TestAccount'=>'OFFTestAccount','status_extend'=>'off_extend',
+            'MethodUsername'=>'numeric','Methodextend'=>'none','on_hold_test'=>'1']);
     }
     try{
         $pdo->beginTransaction();
@@ -87,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
     vp_done('پنل ذخیره شد.');
 }
-$panels=db_fetchAll($pdo,'SELECT id,name_panel,type,status,version_panel,limit_panel,inboundid,username_panel FROM marzban_panel ORDER BY id DESC');
+$panels=db_fetchAll($pdo,'SELECT id,name_panel,type,status,version_panel,limit_panel,inboundid,username_panel,url_panel FROM marzban_panel ORDER BY id DESC');
 vp_head('پنل‌های شبکه','network','');
 ?>
 <style>
@@ -101,35 +109,7 @@ vp_head('پنل‌های شبکه','network','');
 .ops [hidden]{display:none!important}
 .ops #create{scroll-margin-top:90px}
 </style>
-<div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2><a class="btn btn-primary" href="#create">＋ افزودن پنل</a></div>
-<?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
-<?php foreach($panels as $p):
-$kind=$p['type']==='marzban' && $p['version_panel']==='1'?'pasarguard':$p['type']; ?>
-<details class="card net-row"><summary>
-<strong><?= ve($p['name_panel']) ?></strong>
-<span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>
-<span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></summary>
-<form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
-<label>نام فعلی<input name="name" required value="<?= ve($p['name_panel']) ?>"></label>
-<label>ظرفیت<input name="capacity" required type="number" min="0" value="<?= ve($p['limit_panel']) ?>"></label>
-<label>فعال<input name="active" type="checkbox" <?= ($p['status']??'')==='active'?'checked':'' ?>></label>
-<button class="btn btn-primary" name="action" value="save">ذخیره</button></form>
-<?php if(isset($types[$kind]) && !in_array($kind,['Manualsale','nvpanel'],true)): ?>
-<details><summary>جایگزینی اطلاعات اتصال</summary>
-<p>برای جلوگیری از انتقال کلید قبلی به نشانی جدید، اطلاعات اتصال را کامل وارد کنید.</p>
-<form method="post" onsubmit="return confirm('مشخصات اتصال این پنل تغییر کند؟')"><?php vp_csrf(); ?>
-<input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
-<label>نشانی جدید<input name="url" dir="ltr" required autocomplete="off"></label>
-<?php if($types[$kind][1]==='login'): ?><label>نام کاربری<input name="login" required value="<?= ve($p['username_panel']) ?>"></label><?php endif; ?>
-<?php if($kind!=='hiddify'): ?><label>رمز یا کلید جدید<input name="password" type="password" required autocomplete="new-password"></label><?php endif; ?>
-<?php if($kind==='eylan'): ?><label>اینباند<input name="inbound" value="<?= ve($p['inboundid']) ?>" required></label><?php endif; ?>
-<button class="btn btn-primary" name="action" value="connection">جایگزینی اتصال</button></form></details>
-<?php endif; ?>
-<?php if($kind!=='Manualsale'): ?><form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
-<button class="btn btn-ghost" name="action" value="probe">آزمون اتصال</button>
-<button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button></form><?php endif; ?>
-</details><?php endforeach; ?>
-<section class="card" id="create"><div class="net-top"><h2>افزودن پنل</h2><a href="#top">بازگشت به فهرست</a></div>
+<section class="card" id="create"><div class="net-top"><h2>افزودن پنل</h2></div>
 <form id="panel-new" method="post" autocomplete="off"><?php vp_csrf(); ?>
 <label>نوع پنل<select name="kind" required><option value="">انتخاب کنید</option>
 <?php foreach($types as $key=>[$label,$mode]): ?><option data-mode="<?= $mode ?>" value="<?= $key ?>"><?= ve($label) ?></option><?php endforeach; ?>
@@ -142,24 +122,56 @@ $kind=$p['type']==='marzban' && $p['version_panel']==='1'?'pasarguard':$p['type'
 <label data-field="eylan">نام اینباند ایلان<input name="inbound" dir="ltr" required placeholder="wireguard"></label>
 <button data-field="common" name="action" value="save" class="btn btn-primary">ثبت در حالت غیرفعال</button>
 </form>
-<p hidden id="nv-help">برای ثبت ViraNet روی سرور <code dir="ltr">sudo virabot nvpanel-setup</code> را اجرا کنید. توکن در وب دریافت نمی‌شود.</p>
+<p hidden id="nv-help">توکن مصرف‌کنندهٔ ViraNet با استعلام موجودی بررسی می‌شود.</p><p hidden id="nx-help">اتصال NexGuard در انتظار تأیید مستندات API است.</p>
 <p class="muted">پس از ثبت، اتصال و تنظیمات سرویس را بررسی و سپس فروش را فعال کنید.</p></section>
+<div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
+<?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
+<?php foreach($panels as $p):
+$kind=$p['type']==='marzban' && $p['version_panel']==='1'?'pasarguard':$p['type']; ?>
+<details class="card net-row"><summary>
+<strong><?= ve($p['name_panel']) ?></strong>
+<span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>
+<span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></summary>
+<form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+<label>نام فعلی<input name="name" required value="<?= ve($p['name_panel']) ?>"></label>
+<label>ظرفیت<input name="capacity" required type="number" min="0" value="<?= ve($p['limit_panel']) ?>"></label>
+<label>فعال<input name="active" type="checkbox" <?= ($p['status']??'')==='active'?'checked':'' ?>></label>
+<button class="btn btn-primary" name="action" value="save">ذخیره</button></form>
+<?php if(isset($types[$kind]) && !in_array($types[$kind][1],['manual','pending'],true)): ?>
+<details><summary><?= $types[$kind][1]==='login'?'تغییر رمز اتصال و مشخصات':($kind==='hiddify'?'تغییر نشانی':'تغییر توکن و مشخصات') ?></summary>
+<p>برای تغییر رمز یا توکن ابتدا آن را در سرویس مقصد تغییر دهید، سپس اطلاعات جدید را در ویرابات ثبت کنید.</p>
+<form method="post" onsubmit="return confirm('مشخصات اتصال این پنل تغییر کند؟')"><?php vp_csrf(); ?>
+<input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+<label>نشانی پنل<input name="url" dir="ltr" required autocomplete="off" value="<?= $kind==='hiddify'?'':ve($p['url_panel']) ?>"></label>
+<?php if($types[$kind][1]==='login'): ?><label>نام کاربری<input name="login" required value="<?= ve($p['username_panel']) ?>"></label><?php endif; ?>
+<?php if($kind!=='hiddify'): ?><label>رمز یا کلید جدید<input name="password" type="password" required autocomplete="new-password"></label><?php endif; ?>
+<?php if($kind==='eylan'): ?><label>اینباند<input name="inbound" value="<?= ve($p['inboundid']) ?>" required></label><?php endif; ?>
+<button class="btn btn-primary" name="action" value="connection">جایگزینی اتصال</button></form></details>
+<?php endif; ?>
+<?php if($kind!=='Manualsale'): ?><form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+<button class="btn btn-ghost" name="action" value="probe">آزمون اتصال</button>
+<?php if($kind!=='nvpanel'): ?><button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button><?php endif; ?></form><?php endif; ?>
+</details><?php endforeach; ?>
 <script>
 const createForm=document.getElementById('panel-new');
 function fieldsForPanel(){
  const choice=createForm.elements.kind.selectedOptions[0], mode=choice.dataset.mode;
- const allowed=!!mode && mode!=='terminal';
+ const allowed=!!mode && mode!=='pending';
  const visible={common:allowed,url:allowed&&mode!=='manual',login:mode==='login',password:['login','token'].includes(mode),eylan:choice.value==='eylan'};
  createForm.querySelectorAll('[data-field]').forEach(el=>{
    el.hidden=!visible[el.dataset.field];
    const field=el.querySelector('input')||el; field.disabled=el.hidden;
    if(el.hidden&&field.type==='password')field.value='';
  });
- document.getElementById('nv-help').hidden=mode!=='terminal';
- createForm.querySelector('[data-field=password] span').textContent=mode==='token'?'کلید API':'رمز ورود';
+ const url=createForm.elements.url;
+ if(choice.value==='nvpanel' && !url.value)url.value='https://nvpanel.silentping.site';
+ if(choice.value!=='nvpanel' && url.value==='https://nvpanel.silentping.site')url.value='';
+ document.getElementById('nv-help').hidden=choice.value!=='nvpanel';
+ document.getElementById('nx-help').hidden=mode!=='pending';
+ createForm.querySelector('[data-field=password] span').textContent=choice.value==='nvpanel'?'توکن مصرف‌کننده':mode==='token'?'کلید API':'رمز ورود';
  createForm.querySelector('[data-field=url] span').textContent=['ibsng','mikrotik'].includes(choice.value)?'دامنه یا IP':'نشانی HTTPS';
 }
-createForm.elements.kind.addEventListener('change',()=>{createForm.elements.password.value='';fieldsForPanel()});
+createForm.elements.kind.addEventListener('change',()=>{createForm.elements.url.value='';createForm.elements.password.value='';fieldsForPanel()});
 fieldsForPanel();
 </script>
 <?php vp_end();
