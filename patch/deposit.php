@@ -90,6 +90,7 @@ function vb_dep_setting_defaults(): array
         'deposit_vp1_cfg' => '',
         // v5.9.2 unique amount: OFF by default ⇒ no row is written and every flow behaves exactly like 5.9.1
         'deposit_unique_amount' => 'off',
+        'deposit_amount_synced_at' => '',
         'deposit_unique_direction' => 'add',
         'deposit_unique_min' => '100',
         'deposit_unique_max' => '900',
@@ -257,6 +258,8 @@ function vb_dep_migrate(PDO $pdo): array
 {
     $done = [];
     $mysql = vb_dep_is_mysql($pdo);
+    $logId = $mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_panel_log (id $logId, actor VARCHAR(50), event VARCHAR(80), reference VARCHAR(100), created BIGINT)");
     if ($mysql) {
         $ddl = [
             "CREATE TABLE IF NOT EXISTS deposit_events (
@@ -316,7 +319,7 @@ function vb_dep_migrate(PDO $pdo): array
         }
     }
     if (vb_dep_has_table($pdo, 'card_number')) {
-        foreach (vb_dep_card_detail_columns() as $col => $type) {
+            foreach (vb_dep_card_detail_columns() + ['enabled' => 'INTEGER NOT NULL DEFAULT 1'] as $col => $type) {
             if (!vb_dep_has_column($pdo, 'card_number', $col)) {
                 $pdo->exec('ALTER TABLE card_number ADD ' . $col . ' ' . $type);
                 $done[] = 'card_number.' . $col;
@@ -839,7 +842,7 @@ function vb_dep_store_notice(PDO $pdo, string $order_id, $chatId, $sendResult): 
 }
 
 /** Auto-confirmed after a notice was sent: edit every stored notice and drop its buttons. */
-function vb_dep_close_notices(PDO $pdo, string $order_id): int
+function vb_dep_close_notices(PDO $pdo, string $order_id, ?string $decision = null): int
 {
     $n = 0;
     try {
@@ -847,7 +850,9 @@ function vb_dep_close_notices(PDO $pdo, string $order_id): int
         $st->execute([$order_id]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             if (function_exists('Editmessagetext')) {
-                Editmessagetext($r['chat_id'], (int) $r['message_id'], vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id)), json_encode(['inline_keyboard' => []]));
+                $label = $decision === null ? vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id))
+                    : $decision . ' · ' . htmlspecialchars($order_id);
+                Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
                 $n++;
             }
         }
@@ -952,7 +957,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     global $pdo, $textbotlang, $setting;
     $by = in_array($ctx['by'] ?? 'admin', ['auto', 'legacy_auto'], true) ? (string) $ctx['by'] : 'admin';
     $legacy = $by === 'legacy_auto';
-    $noChat = $by !== 'admin';                 // U7: cron/API have no Telegram/Bale message to edit
+    $noChat = $by !== 'admin' || !empty($ctx['web']);
     $depositId = (int) ($ctx['deposit_id'] ?? 0);
     $res = function ($code, $direct = null, $extra = []) {
         return array_merge(['ok' => $code === 'confirmed', 'code' => $code, 'direct' => $direct], $extra);
@@ -977,7 +982,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     if ($by === 'auto' && (string) $row['Payment_Method'] !== 'cart to cart') {
         return $res('rejected_state');
     }
-    if ($legacy && ($st !== 'waiting' || !in_array((string) $row['Payment_Method'], ['cart to cart', 'arze digital offline'], true))) {
+    if (($legacy || !empty($ctx['web'])) && ($st !== 'waiting' || !in_array((string) $row['Payment_Method'], ['cart to cart', 'arze digital offline'], true))) {
         return $res('rejected_state');
     }
     if (vb_dep_blocked_by_pending_purchase($pdo, $row)) {
@@ -997,7 +1002,7 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     try {
         $allowed = $by === 'auto'
             ? "payment_Status IN ('Unpaid','waiting')"
-            : ($legacy ? "payment_Status = 'waiting'"
+            : (($legacy || !empty($ctx['web'])) ? "payment_Status = 'waiting'"
                 : "(payment_Status IS NULL OR payment_Status NOT IN ('paid','reject'))"); // admin: same set as admin.php:3316
         $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', confirmed_by = ?, deposit_id = ? WHERE id_order = ? AND $allowed");
         $claim->execute([$by, $by === 'auto' ? $depositId : null, $order_id]);
@@ -1145,6 +1150,9 @@ function vb_payment_confirm(string $order_id, array $ctx): array
     if ($by === 'auto') {
         vb_dep_close_notices($pdo, $order_id);
     } else {
+        if (!$legacy && !empty($ctx['web'])) {
+            vb_dep_close_notices($pdo, $order_id, '✅ تأیید مدیر از پنل');
+        }
         if ($legacy) {
             vb_dep_close_notices($pdo, $order_id);
         }
@@ -1959,6 +1967,7 @@ function vb_dep_api_handle(PDO $pdo, string $route, array $s, string $eventId, s
         if ($am === 'unique' || $am === 'fixed') {
             try {
                 vb_dep_set($pdo, 'deposit_unique_amount', $am === 'unique' ? 'on' : 'off');
+                vb_dep_set($pdo, 'deposit_amount_synced_at', (string) time());
             } catch (Throwable $e) {
                 error_log('deposit ping amount_mode: ' . get_class($e));
             }
@@ -2087,9 +2096,8 @@ function vb_dep_admin_apply(PDO $pdo, string $act): array
             vb_dep_set($pdo, 'deposit_match_mode', ($s['deposit_match_mode'] ?? '') === 'single' ? 'receipt' : 'single');
             return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
         case 'uniq':
-            // only flips the on/off switch; it never touches amounts of invoices that already exist
-            vb_dep_set($pdo, 'deposit_unique_amount', ($s['deposit_unique_amount'] ?? 'off') === 'on' ? 'off' : 'on');
-            return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
+            // Old inline keyboards can survive upgrades.
+            return ['ok' => true, 'note' => 'روش مبلغ را در ویراپی گوشی مدیر تغییر دهید.', 'confirm' => ''];
         case 'udir':
             vb_dep_set($pdo, 'deposit_unique_direction', ($s['deposit_unique_direction'] ?? 'add') === 'subtract' ? 'add' : 'subtract');
             return ['ok' => true, 'note' => 'ذخیره شد', 'confirm' => ''];
@@ -2254,6 +2262,15 @@ function vb_dep_single_card_screen(array $card, string $note = ''): array
 }
 
 /** Text + inline keyboard of the bot's «ویراپی» screen. */
+function vb_dep_amount_summary(array $settings): string
+{
+    $mode = vb_dep_unique_cfg($settings)['on'] ? 'کد یکتا' : 'مبلغ کل';
+    $at = (int) ($settings['deposit_amount_synced_at'] ?? 0);
+    $sync = $at > 0 ? 'آخرین دریافت از گوشی: ' . vb_dep_fmt_time($at)
+        : 'هنوز دریافت از گوشی ثبت نشده است. حالت فعلی سرور نمایش داده می‌شود.';
+    return "روش مبلغ: $mode\n$sync\nتغییر روش فقط از ویراپی گوشی مدیر انجام می‌شود.";
+}
+
 function vb_dep_admin_screen(PDO $pdo, string $domain): array
 {
     $s = vb_dep_settings($pdo, true);
@@ -2271,7 +2288,7 @@ function vb_dep_admin_screen(PDO $pdo, string $domain): array
         . 'تأیید خودکار: ' . $onoff('deposit_auto') . "\n"
         . 'روش تطبیق: ' . $modeText . "\n"
         . 'واریزهای ثبت‌شده: ' . $deps . "\n"
-        . 'مبلغ یکتا: ' . ($uq['on'] ? '✅ روشن (یکتا)' : '⛔️ خاموش (ثابت)') . "\n"
+        . vb_dep_amount_summary($s) . "\n"
         . 'جهت مبلغ یکتا: ' . ($uq['direction'] === 'subtract' ? 'کاهش مبلغ (تخفیف یکتا)' : 'افزایش مبلغ') . "\n\n"
         . "نشانی وب‌هوک:\n<code>" . htmlspecialchars($u['hook'], ENT_QUOTES, 'UTF-8') . "</code>\n"
         . "نشانی استعلام:\n<code>" . htmlspecialchars($u['inquiry'], ENT_QUOTES, 'UTF-8') . "</code>\n\n"
@@ -2282,7 +2299,7 @@ function vb_dep_admin_screen(PDO $pdo, string $domain): array
         [['text' => '🕶 حالت سایه: ' . $onoff('deposit_shadow'), 'callback_data' => 'vpay_shadow']],
         [['text' => '🤖 تأیید خودکار: ' . $onoff('deposit_auto'), 'callback_data' => 'vpay_auto']],
         [['text' => '🔀 روش: ' . ($single ? 'فقط واریز' : 'رسید لازم'), 'callback_data' => 'vpay_mode']],
-        [['text' => '🎯 مبلغ یکتا: ' . ($uq['on'] ? 'روشن' : 'خاموش'), 'callback_data' => 'vpay_uniq'], ['text' => '↕️ جهت: ' . ($uq['direction'] === 'subtract' ? 'کاهش' : 'افزایش'), 'callback_data' => 'vpay_udir']],
+        [['text' => '↕️ جهت دنباله: ' . ($uq['direction'] === 'subtract' ? 'کاهش' : 'افزایش'), 'callback_data' => 'vpay_udir']],
         [['text' => '🏦 شماره حساب و شبا (هر کارت)', 'callback_data' => 'vpay_cards']],
         [['text' => '📷 QR اتصال به ویراپی', 'callback_data' => 'vpay_qr'], ['text' => '🔄 بازتولید توکن', 'callback_data' => 'vpay_rot']],
         [['text' => '🖥 صفحهٔ ویراپی در پیشخوان وب', 'url' => 'https://' . trim($domain) . '/panel/deposit.php']],

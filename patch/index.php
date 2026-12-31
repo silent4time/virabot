@@ -5019,7 +5019,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
                 return;
             }
         }
-        $cardQuery = $pdo->prepare("SELECT * FROM card_number  ORDER BY RAND() LIMIT 1");
+        $cardQuery = $pdo->prepare("SELECT * FROM card_number WHERE enabled = 1 ORDER BY RAND() LIMIT 1");
         $cardQuery->execute();
         if ($cardQuery === false) {
             error_log('Failed to fetch card_number data: ' . implode(' ', $pdo->errorInfo()));
@@ -6040,7 +6040,7 @@ if (preg_match('/^continue_unpaid_(.+)$/', (string) $datain, $m)) {
     // ادامه کارت‌به‌کارت: دوباره شماره کارت + دکمه ارسال رسید
     update("user", "Processing_value", $pay['price'], "id", $from_id);
     $user['Processing_value'] = $pay['price'];
-    $cardQuery = $pdo->prepare("SELECT * FROM card_number ORDER BY RAND() LIMIT 1");
+    $cardQuery = $pdo->prepare("SELECT * FROM card_number WHERE enabled = 1 ORDER BY RAND() LIMIT 1");
     $cardQuery->execute();
     $card_info = $cardQuery->fetch(PDO::FETCH_ASSOC);
     if (!$card_info || empty($card_info['cardnumber'])) {
@@ -6240,7 +6240,8 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
         if (function_exists('vb_dep_admin_amount_note')) {
             $textsendrasid .= vb_dep_admin_amount_note($pdo, (string) $PaymentReport['id_order'], $PaymentReport['price']);
         }
-        sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
+        $noticeSent = sendmessage($id_admin, $textsendrasid, $Confirm_pay, 'HTML');
+        vb_dep_store_notice($pdo, (string) $PaymentReport['id_order'], $id_admin, $noticeSent);
     }
     if ($user['Processing_value_tow'] == "getconfigafterpay") {
         sendmessage($from_id, $textbotlang['users']['Balance']['sendReceiptAndConfig'], $keyboard, 'HTML');
@@ -6249,6 +6250,9 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
     }
     update("Payment_report", "payment_Status", "waiting", "id_order", $PaymentReport['id_order']);
     update("Payment_report", "dec_not_confirmed", "$text $caption", "id_order", $PaymentReport['id_order']);
+    if (!empty($photoid)) {
+        update("Payment_report", "receipt_file_id", $photoid, "id_order", $PaymentReport['id_order']);
+    }
     $dateacc = bot_date('Y/m/d H:i:s');
     update("Payment_report", "at_updated", $dateacc, "id_order", $PaymentReport['id_order']);
 } elseif ($user['step'] == "cart_to_cart_user") {
@@ -6394,6 +6398,7 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
     update("Payment_report", "payment_Status", "waiting", "id_order", $PaymentReport['id_order']);
     $dateacc = bot_date('Y/m/d H:i:s');
     update("Payment_report", "at_updated", $dateacc, "id_order", $PaymentReport['id_order']);
+    update("Payment_report", "receipt_file_id", $photoid, "id_order", $PaymentReport['id_order']);
     // shadow mode (SPEC §7.4): the old flow decides; the receipt is only queued for OCR so the matcher can log what it WOULD do
     if (function_exists('vb_dep_settings') && !empty($PaymentReport['created_ts'])) {
         $s_dep = vb_dep_settings($pdo);

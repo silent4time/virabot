@@ -24,7 +24,8 @@ try {
 
 try {
     $pendingPay = db_count($pdo, "SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting'");
-    $txToday = db_count($pdo, "SELECT COUNT(*) FROM Payment_report WHERE time > ?", [strtotime('today')]);
+  require_once __DIR__.'/../jdf.php';
+  $txToday = db_count($pdo, "SELECT COUNT(*) FROM Payment_report WHERE time LIKE ?", [bot_date('Y/m/d').'%']);
 } catch (Exception $e) {
 }
 
@@ -45,6 +46,17 @@ $showPageHead = false;
 include __DIR__ . '/inc/layout_head.php';
 ?>
 
+<?php if ($navOwner): ?>
+<div class="card fade-up" style="margin-bottom:18px">
+  <div class="card-body" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+    <strong>دسترسی سریع</strong>
+    <a class="btn btn-primary" href="reports.php">گزارش مالی</a>
+    <a class="btn btn-ghost" href="gateways.php">تنظیمات درگاه‌ها</a>
+    <a class="btn btn-ghost" href="network.php">پنل‌های شبکه</a>
+    <a class="btn btn-ghost" href="health.php">وضعیت سیستم</a>
+  </div>
+</div>
+<?php endif; ?>
 <div class="stats fade-up">
     <div class="stat">
         <div class="stat-label"><?= $textbotlang['panel']['dashTotalUsers'] ?></div>

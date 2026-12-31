@@ -585,6 +585,12 @@ function isDuplicateUpdate($updateId)
     return false;
 }
 // #-----------------------------#
+// Authenticated panel actions use the outbound client only. Do not consume a
+// webhook, perform update deduplication or guess a sender from a panel POST.
+if (defined('VB_PANEL_OUTBOUND') && VB_PANEL_OUTBOUND === true) {
+    $CURRENT_PLATFORM = !empty($ENABLE_TELEGRAM) ? 'telegram' : 'bale';
+    return;
+}
 $update = json_decode(file_get_contents("php://input"), true);
 $update_id = $update['update_id'] ?? 0;
 if (isDuplicateUpdate($update_id)) {

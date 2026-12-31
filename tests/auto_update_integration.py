@@ -160,6 +160,25 @@ def main():
         raise AssertionError("real MariaDB migration/dump failed: " + str(status))
     assert status["state"] == "applied" and test_calls == ["real-migration", "webhook-stub"]
     assert (args.app / "VERSION").read_text().strip() == target
+    db_assertions(args.app, "SELECT enabled FROM card_number WHERE namecard='ci-fixture'", 1)
+    php(args.app, "-r", """require 'config.php';
+        $pdo->exec("INSERT INTO admin(id_admin,username,password,rule) VALUES ('712345','fixture-admin','disabled','administrator')");""")
+    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health"):
+        html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
+            function mv_secure_session() {}
+            $_SESSION=['admin_user'=>'fixture-admin','flash_success'=>'fixture'];
+            $_SERVER['REQUEST_METHOD']='GET';
+            $_SERVER['SCRIPT_NAME']='/panel/'.$argv[1].'.php';
+            $_SERVER['HTTP_HOST']='example.invalid';
+            chdir('panel');
+            require $argv[1].'.php';
+        """, page)
+        assert b"</html>" in html, f"incomplete HTML for {page}"
+        if page == "health":
+            assert b'name="cmd" value="bale"' in html
+        if page == "deposit":
+            assert b'name="deposit_auto"' in html and b'name="deposit_unique_amount"' not in html
+    print("Verified ten deployed panel routes against MariaDB with the network disabled.")
     assert (args.app / "config.php").read_bytes() == config_before
     db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
     dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"

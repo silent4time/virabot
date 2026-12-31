@@ -1425,7 +1425,7 @@ if ($vbStrictMigration) {
             throw new RuntimeException('Required migration table is missing');
         }
     }
-    foreach (['card_number' => ['account_number', 'iban'], 'panel_accounts' => ['miss_count'],
+    foreach (['card_number' => ['account_number', 'iban', 'enabled'], 'panel_accounts' => ['miss_count'],
               'Payment_report' => ['created_ts', 'shown_last4', 'remind_sent']] as $table => $cols) {
         foreach ($cols as $column) {
             if (!vb_dep_has_column($pdo, $table, $column)) {
