@@ -169,6 +169,11 @@ $navOwner = $navRole==='administrator';
             <span class="nav-icon"><?= icon('settings') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutProfileMenuLabel'] ?></span>
           </a>
+          <?php if ($navOwner): ?>
+          <a href="about.php" class="nav-item <?= $activeNav==='about'?'active':'' ?>" title="درباره">
+            <span class="nav-icon"><?= icon('info') ?></span><span class="nav-label">درباره</span>
+          </a>
+          <?php endif ?>
           <a href="logout.php" class="nav-item" title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
             <span class="nav-icon"><?= icon('logout') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutNotificationsLabel'] ?></span>
