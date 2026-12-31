@@ -4503,6 +4503,11 @@ $cfgBody2 = preg_replace(
         return;
     }
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
+    if (($typepanel['username_panel'] ?? '') === '@nexguard:api') {
+        step('home', $from_id);
+        sendmessage($from_id, 'مشخصات NexGuard را فقط در پنل وب تغییر دهید.', $keyboardadmin, 'HTML');
+        return;
+    }
     outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedUrlPanel']);
     update("marzban_panel", "url_panel", $text, "name_panel", $user['Processing_value']);
     update("marzban_panel", "datelogin", null, "name_panel", $user['Processing_value']);
@@ -4606,6 +4611,11 @@ $cfgBody2 = preg_replace(
     step('GetusernameNew', $from_id);
 } elseif ($user['step'] == "GetusernameNew") {
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
+    if (($typepanel['username_panel'] ?? '') === '@nexguard:api') {
+        step('home', $from_id);
+        sendmessage($from_id, 'مشخصات NexGuard را فقط در پنل وب تغییر دهید.', $keyboardadmin, 'HTML');
+        return;
+    }
     outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedUsernamePanel']);
     update("marzban_panel", "username_panel", $text, "name_panel", $user['Processing_value']);
     update("marzban_panel", "datelogin", null, "name_panel", $user['Processing_value']);
@@ -4625,6 +4635,10 @@ $cfgBody2 = preg_replace(
         sendmessage($from_id, "توکن ViraNet را در ربات نفرستید. تعویض فقط با <code>sudo virabot nvpanel-setup</code> و تأیید yes است.", $keyboardadmin, 'HTML');
         return;
     }
+    if (($typepanel['username_panel'] ?? '') === '@nexguard:api') {
+        sendmessage($from_id, 'کلید را در گفتگو نفرستید. از بخش پنل‌های شبکه در وب استفاده کنید.', $keyboardadmin, 'HTML');
+        return;
+    }
     sendmessage($from_id, $panelPrompt($user['Processing_value'], 'password_panel', $textbotlang['Admin']['managepanel']['getPasswordNew']), $backadmin, 'HTML');
     step('GetpaawordNew', $from_id);
 } elseif ($user['step'] == "GetpaawordNew") {
@@ -4632,6 +4646,11 @@ $cfgBody2 = preg_replace(
     if (($typepanel['type'] ?? '') === 'nvpanel') {
         step('home', $from_id);
         sendmessage($from_id, "توکن در گفتگو ذخیره نشد. از ترمینال ریشه استفاده کنید:\n<code>sudo virabot nvpanel-setup</code>", $keyboardadmin, 'HTML');
+        return;
+    }
+    if (($typepanel['username_panel'] ?? '') === '@nexguard:api') {
+        step('home', $from_id);
+        sendmessage($from_id, 'مشخصات NexGuard را فقط در پنل وب تغییر دهید.', $keyboardadmin, 'HTML');
         return;
     }
     outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedPasswordPanel']);

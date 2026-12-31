@@ -8,7 +8,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     if ($id && !$old) vp_done('پنل پیدا نشد.','error');
     $cmd=vp_input('action');
     if($old && $cmd==='connection'){
-        $kind=$old['type']==='marzban' && (string)$old['version_panel']==='1'?'pasarguard':$old['type'];
+        $kind=vp_panel_kind($old);
         if(!isset($types[$kind]) || in_array($types[$kind][1],['manual','pending'],true))vp_done('اتصال قابل تغییر نیست.','error');
         try{
             $next=vp_panel_connection($kind,[
@@ -36,12 +36,20 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         require_once __DIR__.'/../panels.php';
         require_once __DIR__.'/../Marzban.php';
         require_once __DIR__.'/../panel_sync.php';
-        session_write_close();
+
         try {
             $result=$cmd==='sync'?ps_sync_panel($old):ps_crawl_panel($old);
             $count=$result['seen']??count($result['users']??[]);
             $ok=empty($result['error']) && ($result['complete']??false);
             $message=$ok?'اتصال برقرار شد. تعداد سرویس‌ها '.(int)$count:'دریافت کامل نشد. پشتیبانی نوع پنل و اتصال را بررسی کنید.';
+            if($cmd==='probe' && vp_panel_kind($old)==='nexguard' && !$ok){
+                $message=match($result['error']??''){
+                    'http 401'=>'کلید API یا روش احراز هویت Bearer تأیید نشد.',
+                    'http 403'=>'مجوز کلید، گروه و حساب نماینده را بررسی کنید.',
+                    'http 0'=>'نشانی، پورت، دسترسی سرور و گواهی HTTPS را بررسی کنید.',
+                    default=>'فهرست کاربران دریافت نشد. سازگاری API با PasarGuard را بررسی کنید.'
+                };
+            }
             if ($cmd==='sync') $message.=' وارد شده '.(int)$result['imported'].'، غایب '.(int)$result['missing'];
         } catch(Throwable $e){$message='اجرای عملیات ممکن نشد.';$ok=false;}
         vp_audit('panel.'.$cmd.($ok?'.ok':'.failed'),$id);
@@ -122,12 +130,12 @@ vp_head('پنل‌های شبکه','network','');
 <label data-field="eylan">نام اینباند ایلان<input name="inbound" dir="ltr" required placeholder="wireguard"></label>
 <button data-field="common" name="action" value="save" class="btn btn-primary">ثبت در حالت غیرفعال</button>
 </form>
-<p hidden id="nv-help">توکن مصرف‌کنندهٔ ViraNet با استعلام موجودی بررسی می‌شود.</p><p hidden id="nx-help">اتصال NexGuard در انتظار تأیید مستندات API است.</p>
+<p hidden id="nv-help">توکن مصرف‌کنندهٔ ViraNet با استعلام موجودی بررسی می‌شود.</p><p hidden id="nx-help">اتصال آزمایشی PasarGuard با Bearer. نشانی پایهٔ HTTPS همراه پورت، بدون مسیر و کلید نماینده با پیشوند <bdi>nx_key_</bdi> را وارد کنید. پیش از فروش گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p>
 <p class="muted">پس از ثبت، اتصال و تنظیمات سرویس را بررسی و سپس فروش را فعال کنید.</p></section>
 <div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
 <?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
 <?php foreach($panels as $p):
-$kind=$p['type']==='marzban' && $p['version_panel']==='1'?'pasarguard':$p['type']; ?>
+$kind=vp_panel_kind($p); ?>
 <details class="card net-row"><summary>
 <strong><?= ve($p['name_panel']) ?></strong>
 <span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>
@@ -135,6 +143,7 @@ $kind=$p['type']==='marzban' && $p['version_panel']==='1'?'pasarguard':$p['type'
 <form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
 <label>نام فعلی<input name="name" required value="<?= ve($p['name_panel']) ?>"></label>
 <label>ظرفیت<input name="capacity" required type="number" min="0" value="<?= ve($p['limit_panel']) ?>"></label>
+<?php if($kind==='nexguard' && $p['status']!=='active'): ?><p>پیش از فروش، گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p><?php endif; ?>
 <label>فعال<input name="active" type="checkbox" <?= ($p['status']??'')==='active'?'checked':'' ?>></label>
 <button class="btn btn-primary" name="action" value="save">ذخیره</button></form>
 <?php if(isset($types[$kind]) && !in_array($types[$kind][1],['manual','pending'],true)): ?>
@@ -167,7 +176,7 @@ function fieldsForPanel(){
  if(choice.value==='nvpanel' && !url.value)url.value='https://nvpanel.silentping.site';
  if(choice.value!=='nvpanel' && url.value==='https://nvpanel.silentping.site')url.value='';
  document.getElementById('nv-help').hidden=choice.value!=='nvpanel';
- document.getElementById('nx-help').hidden=mode!=='pending';
+ document.getElementById('nx-help').hidden=choice.value!=='nexguard';
  createForm.querySelector('[data-field=password] span').textContent=choice.value==='nvpanel'?'توکن مصرف‌کننده':mode==='token'?'کلید API':'رمز ورود';
  createForm.querySelector('[data-field=url] span').textContent=['ibsng','mikrotik'].includes(choice.value)?'دامنه یا IP':'نشانی HTTPS';
 }

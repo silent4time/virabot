@@ -17,6 +17,14 @@ foreach($catalog as $type=>[$name,$mode]){
         ensureUi($data['inboundid']===($type==='eylan'?'openvpn':'1'),'inbound');
     }catch(InvalidArgumentException $e){ensureUi($type==='nvpanel',$type);}
 }
+$nx=['url'=>'https://panel.invalid:8443/','password'=>'nx_key_fixture'];
+$row=vp_panel_connection('nexguard',$nx);
+ensureUi(vp_panel_kind($row)==='nexguard' && $row['type']==='marzban' && $row['version_panel']==='1','NexGuard dispatch');
+ensureUi($row['url_panel']==='https://panel.invalid:8443' && $row['password_panel']===$nx['password'],'origin and key');
+foreach([['url'=>'http://panel.invalid'],['url'=>'https://panel.invalid/dashboard'],['password'=>'ordinary'],['password'=>"nx_key_x\r\ny"]] as $bad){
+    try{vp_panel_connection('nexguard',$bad+$nx);throw new RuntimeException('invalid NexGuard settings accepted');}
+    catch(InvalidArgumentException $e){}
+}
 require_once "$root/patch/nvpanel.php";
 $nv=['url'=>'https://gateway.invalid','password'=>'fixture-token'];
 $GLOBALS['nvpanel_transport']=function($method,$url,$headers){

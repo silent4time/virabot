@@ -12,6 +12,13 @@ function token_panel($code_panel, $verify = true)
         return null;
     }
 
+    if (($panel['username_panel'] ?? '') === '@nexguard:api') {
+        $key = (string) $panel['password_panel'];
+        if (!preg_match('/^nx_key_[\x21-\x7e]+$/D', $key) || !str_starts_with($panel['url_panel'], 'https://')) {
+            return ['error'=>'Invalid NexGuard connection'];
+        }
+        return ['access_token'=>$key];
+    }
     $url_get_token = $panel['url_panel'] . '/api/admin/token';
     $username_panel = $panel['username_panel'];
     $password_panel = $panel['password_panel'];

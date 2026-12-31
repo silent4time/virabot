@@ -54,9 +54,13 @@ class CurlRequest {
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, strtoupper($method));
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT_MS, $this->timeout);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
         $finalHeaders = $this->prepareHeaders();
+        $nx = (bool)preg_grep('/^Authorization: Bearer nx_key_/i', $finalHeaders);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $nx);
+        if ($nx) {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+            curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+        }
         if (!empty($finalHeaders)) {
             curl_setopt($ch, CURLOPT_HTTPHEADER, $finalHeaders);
         }
