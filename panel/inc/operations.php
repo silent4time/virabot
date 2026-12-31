@@ -7,6 +7,7 @@ if (($actor['rule'] ?? '') !== 'administrator') {
     http_response_code(403);
     exit('این بخش مخصوص مدیر اصلی است.');
 }
+define('VB_PANEL_OUTBOUND',true);
 function ve($s) {return htmlspecialchars((string)$s, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');}
 function vp_input($name) {return is_string($_POST[$name] ?? null) ? trim($_POST[$name]) : '';}
 function vp_csrf() {echo '<input type="hidden" name="_csrf" value="'.ve(csrf_token()).'">';}

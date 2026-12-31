@@ -174,6 +174,8 @@ def main():
             require $argv[1].'.php';
         """, page)
         assert b"</html>" in html, f"incomplete HTML for {page}"
+        if page == "health":
+            assert b'name="cmd" value="bale"' in html
         if page == "deposit":
             assert b'name="deposit_auto"' in html and b'name="deposit_unique_amount"' not in html
     print("Verified ten deployed panel routes against MariaDB with the network disabled.")

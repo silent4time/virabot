@@ -5,7 +5,7 @@ $bots=['telegram'=>'تلگرام','bale'=>'بله'];
 if($_SERVER['REQUEST_METHOD']==='POST'){
     $cmd=vp_input('cmd');
     if(isset($bots[$cmd])){
-        if($cmd==='bale' && empty($ENABLE_BALE)) vp_done('بله غیرفعال است.','warning');
+        if($cmd==='bale' ? empty($ENABLE_BALE) : empty($ENABLE_TELEGRAM)) vp_done($bots[$cmd].' غیرفعال است.','warning');
         $GLOBALS['CURRENT_PLATFORM']=$cmd;
         $result=telegram('getMe',[],null,$cmd==='bale'?'bale':null);
         $ok=!empty($result['ok']);
