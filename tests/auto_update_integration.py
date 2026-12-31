@@ -163,21 +163,23 @@ def main():
     db_assertions(args.app, "SELECT enabled FROM card_number WHERE namecard='ci-fixture'", 1)
     php(args.app, "-r", """require 'config.php';
         $pdo->exec("INSERT INTO admin(id_admin,username,password,rule) VALUES ('712345','fixture-admin','disabled','administrator')");""")
-    for kind in ("marzban","pasarguard","eylan","Manualsale","nvpanel"):
+    for kind in ("marzban","pasarguard","eylan","Manualsale","nvpanel","nexguard"):
         php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
             $_SESSION=['admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
             $_SERVER['REQUEST_METHOD']='POST';
             $_SERVER['SCRIPT_NAME']='/panel/network.php';
             $_SERVER['HTTP_HOST']='example.invalid';
+            $GLOBALS['nvpanel_transport']=fn()=>['status'=>200,'body'=>'{"ok":true}','error'=>''];
             $_POST=['_csrf'=>'fixture-csrf','action'=>'save','kind'=>$argv[1],
                    'name'=>'fixture-'.$argv[1],'url'=>'https://example.invalid','capacity'=>'12',
-                   'inbound'=>'wireguard','login'=>'fixture','password'=>'fixture'];
+                   'inbound'=>'wireguard','login'=>'fixture','password'=>($argv[1]==='nexguard'?'nx_key_fixture':'fixture-token')];
             chdir('panel');
             require 'network.php';
         """, kind)
-    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel LIKE 'fixture-%' AND status='disable'", 4)
-    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-nvpanel'", 0)
+    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel LIKE 'fixture-%' AND status='disable'", 6)
+    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-nexguard' AND type='marzban' AND version_panel='1' AND username_panel='@nexguard:api'", 1)
+    db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-nvpanel' AND type='nvpanel' AND password_panel='fixture-token'", 1)
     db_assertions(args.app, "SELECT inboundid FROM marzban_panel WHERE name_panel='fixture-eylan'", "wireguard")
     icon = php(args.app, "panel/favicon.php")
     assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
@@ -194,7 +196,9 @@ def main():
         assert b"</html>" in html, f"incomplete HTML for {page}"
         assert b'favicon.php' in html and b'href="deposit.php"' not in html.split(b'</aside>')[0]
         if page == "network":
-            assert b'fixture-eylan' in html and html.count(b'data-mode=') >= 16
+            assert b'fixture-eylan' in html and html.count(b'data-mode=') >= 17
+            assert b'nx_key_fixture' not in html and b'fixture-token' not in html and html.index(b'id="create"') < html.index(b'fixture-eylan')
+            assert b'href="#create"' not in html
         if page == "about":
             assert b'href="about.php"' in html and b'id="installProgress"' in html and b'value="check"' in html
         if page == "health":

@@ -703,8 +703,8 @@ function ps_http_get_json($url, $bearer, $timeout = 25)
         CURLOPT_TIMEOUT => $timeout,
         CURLOPT_CONNECTTIMEOUT => 6,
         // panel APIs are commonly self-signed; matches how the existing panel code calls them
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0,
+        CURLOPT_SSL_VERIFYPEER => str_starts_with($bearer, 'nx_key_'),
+        CURLOPT_SSL_VERIFYHOST => str_starts_with($bearer, 'nx_key_') ? 2 : 0,
         CURLOPT_HTTPHEADER => ['Accept: application/json', 'Authorization: Bearer ' . $bearer],
     ]);
     $body = curl_exec($ch);

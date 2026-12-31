@@ -10,4 +10,11 @@ if (!function_exists('imagecreatefrompng') || !($logo=imagecreatefrompng($path))
 $icon=imagecreatetruecolor(96,96);
 imagefill($icon,0,0,imagecolorallocate($icon,25,22,17));
 imagecopyresampled($icon,$logo,3,8,0,0,90,79,632,549);
+imagesavealpha($icon,true);
+imagealphablending($icon,false);
+$clear=imagecolorallocatealpha($icon,0,0,0,127);
+for($x=0;$x<22;$x++)for($y=0;$y<22;$y++){
+    if(($x-21.5)**2+($y-21.5)**2<=22**2)continue;
+    foreach([$x,95-$x] as $i)foreach([$y,95-$y] as $j)imagesetpixel($icon,$i,$j,$clear);
+}
 imagepng($icon);

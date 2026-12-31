@@ -18,7 +18,7 @@ $navOwner = $navRole==='administrator';
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="icon" type="image/png" href="favicon.php">
+  <link rel="icon" type="image/png" href="favicon.php?v=2">
   <title><?= htmlspecialchars($pageTitle) ?> · ویرابات</title>
   <link rel="stylesheet" href="css/style.css?v=20261011b">
   <link rel="stylesheet" href="css/virabot.css">
@@ -174,6 +174,7 @@ $navOwner = $navRole==='administrator';
             <span class="nav-icon"><?= icon('info') ?></span><span class="nav-label">درباره</span>
           </a>
           <?php endif ?>
+          <a href="settings.php?tab=security" class="nav-item"><span class="nav-icon"><?= icon('lock') ?></span><span class="nav-label">تغییر رمز ورود</span></a>
           <a href="logout.php" class="nav-item" title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
             <span class="nav-icon"><?= icon('logout') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutNotificationsLabel'] ?></span>
