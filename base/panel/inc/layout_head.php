@@ -125,10 +125,15 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
             <span class="nav-icon"><?= icon('card') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutSearchBoxPlaceholder'] ?></span>
           </a>
-          <a href="deposit.php" class="nav-item <?= $activeNav === 'viraypay' ? 'active' : '' ?>"
+          <a href="gateways.php" class="nav-item <?= $activeNav === 'gateways' ? 'active' : '' ?>">
+            <span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">تنظیمات درگاه‌ها</span>
+          </a>
+          <?php if (in_array($activeNav, ['gateways', 'viraypay'], true)): ?>
+          <a href="deposit.php" style="padding-inline-start:36px" class="nav-item <?= $activeNav === 'viraypay' ? 'active' : '' ?>"
             title="ویراپی — تأیید خودکار با واریز">
             <span class="nav-icon"><?= icon('card') ?></span><span class="nav-label">ویراپی</span>
           </a>
+          <?php endif; ?>
           <a href="keyboard.php" class="nav-item <?= $activeNav === 'keyboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleKeyboard'] ?>">
             <span class="nav-icon">
@@ -180,11 +185,11 @@ $initials = mb_strtoupper(mb_substr($currentUser, 0, 1, 'UTF-8'), 'UTF-8');
       </header>
       <main class="content">
         <?php
-        $s = get_flash('success');
+        $layoutSuccess = get_flash('success');
         $e = get_flash('error');
         $w = get_flash('warning');
-        if ($s): ?>
-          <div class="notice notice-ok"><?= htmlspecialchars($s) ?></div><?php endif;
+        if ($layoutSuccess): ?>
+          <div class="notice notice-ok"><?= htmlspecialchars($layoutSuccess) ?></div><?php endif;
         if ($e): ?>
           <div class="notice notice-no"><?= htmlspecialchars($e) ?></div><?php endif;
         if ($w): ?>

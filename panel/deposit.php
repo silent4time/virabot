@@ -45,8 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         vb_dep_set($pdo, 'deposit_shadow', $onoff('deposit_shadow'));
         vb_dep_set($pdo, 'ocr_enabled', $onoff('ocr_enabled'));
         vb_dep_set($pdo, 'deposit_match_mode', ($_POST['deposit_match_mode'] ?? '') === 'single' ? 'single' : 'receipt');
-        // v5.9.2 unique amount (off by default). Values are sanitised server-side; invalid ⇒ safe defaults.
-        vb_dep_set($pdo, 'deposit_unique_amount', !empty($_POST['deposit_unique_amount']) ? 'on' : 'off');
+        // amount_mode belongs to the authenticated ViraPay ping, never to a web form.
         vb_dep_set($pdo, 'deposit_unique_direction', ($_POST['deposit_unique_direction'] ?? '') === 'subtract' ? 'subtract' : 'add');
         $uMin = trim((string) ($_POST['deposit_unique_min'] ?? ''));
         $uMax = trim((string) ($_POST['deposit_unique_max'] ?? ''));
@@ -124,23 +123,41 @@ $on = function ($k) use ($s) {
 };
 $tok = (string) $s['deposit_api_token'];
 ?>
+<style>
+.vp-body {line-height:2; overflow-wrap:anywhere}
+.vp-body input:not([type=checkbox]),.vp-body select {max-width:100%;padding:7px 10px;border-radius:8px;border:1px solid #857142;background:#211f1b;color:#fff}
+.vp-body label {display:inline-block;margin-block:5px}
+.vp-body details {padding:14px 0;border-bottom:1px solid #78673566}
+.vp-body summary {cursor:pointer;color:#f4cb47;font-weight:700}
+.vp-body code {user-select:all;overflow-wrap:anywhere}
+.vp-body .vp-line {display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:6px 0}
+</style>
+<a class="btn btn-ghost" href="gateways.php">بازگشت به تنظیمات درگاه‌ها</a>
 <div class="card fade-up" style="margin-top:14px">
-  <div class="card-head"><div class="card-title">🏦 ویراپی — تأیید خودکار با واریز</div></div>
-  <div class="card-body">
-    <?php if ($m = get_flash('success')): ?><div class="alert alert-success"><?= $h($m) ?></div><?php endif; ?>
-    <?php if ($m = get_flash('error')): ?><div class="alert alert-danger"><?= $h($m) ?></div><?php endif; ?>
-    <p>نشانی وب‌هوک (ping و payment): <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php/hook</code> · نشانی استعلام (فقط‌خواندنی): <code dir="ltr">https://<?= $h($domainhosts) ?>/deposit_api.php/inquiry</code> · شناسهٔ فروشگاه: <code dir="ltr"><?= $h($s['deposit_store_id']) ?></code> · توکن: <code dir="ltr"><?= $h(substr($tok, 0, 9)) ?>…</code></p>
+  <div class="card-head"><div class="card-title">وضعیت اتصال و دریافت واریز</div></div>
+  <div class="card-body vp-body">
+    <p><?= nl2br($h(vb_dep_amount_summary($s))) ?></p>
+    <p>دریافت واریز: <?= vb_dep_on($s,'deposit_api_enabled') ? 'فعال' : 'خاموش' ?> · تأیید خودکار: <?= vb_dep_on($s,'deposit_auto') ? 'فعال' : 'خاموش' ?> · حالت سایه: <?= vb_dep_on($s,'deposit_shadow') ? 'فعال' : 'خاموش' ?></p>
+    <?php if (!$isOwner): ?><p>دسترسی شما فقط برای مشاهده است. تنظیمات اتصال و ویرایش برای مدیر اصلی نمایش داده می‌شوند.</p><?php endif; ?>
+    <?php if ($isOwner): ?>
+    <?php foreach (['وب‌هوک'=>'/deposit_api.php/hook','استعلام'=>'/deposit_api.php/inquiry'] as $label=>$path): ?>
+      <div class="vp-line"><?= $label ?><code dir="ltr">https://<?= $h($domainhosts) ?><?= $path ?></code>
+      <button type="button" class="btn btn-ghost" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent).then(()=>this.textContent='کپی شد',()=>this.textContent='نشانی را دستی کپی کنید')">کپی</button></div>
+    <?php endforeach; ?>
+    <p>شناسهٔ فروشگاه: <?= $h($s['deposit_store_id'] ?: 'تنظیم نشده') ?> · توکن: <?= $tok !== '' ? 'تنظیم شده' : 'تنظیم نشده' ?></p>
+    <?php endif; ?>
     <?php if (!vb_dep_cron_healthy($s, time())): ?><div class="alert alert-danger">کران واریز در ۲ دقیقهٔ گذشته اجرا نشده است. این کران باید هر دقیقه اجرا شود (OCR رسید و تطبیق واریز با آن انجام می‌شود). یک بار پنل مدیریت ربات را باز کنید تا کران‌ها ثبت شوند، یا این خط را در crontab بگذارید: <code dir="ltr"><?= $h(vb_dep_cron_line((string) $domainhosts)) ?></code></div><?php endif; ?>
     <p>تا آزمون‌های خط واقعی و حالت سایه (دست‌کم ۷ روز و ۳۰ پرداخت بدون خطا) تمام نشده، «تأیید خودکار» را روشن نکنید.</p>
     <?php if ($isOwner): ?>
     <form method="post">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="save">
+    <details open><summary>دریافت و تأیید پرداخت</summary>
       <label><input type="checkbox" name="deposit_api_enabled" value="1" <?= $on('deposit_api_enabled') ?>> دریافت واریز از ViraPay (API)</label><br>
       <label><input type="checkbox" name="deposit_shadow" value="1" <?= $on('deposit_shadow') ?>> حالت سایه (فقط ثبت تصمیم، بدون تأیید)</label><br>
       <label><input type="checkbox" name="deposit_auto" value="1" <?= $on('deposit_auto') ?>> تأیید خودکار</label><br>
       <hr>
       <?php $uq = vb_dep_unique_cfg($s); ?>
-      <label><input type="checkbox" name="deposit_unique_amount" value="1" <?= $uq['on'] ? 'checked' : '' ?>> مبلغ یکتا (پیش‌فرض خاموش؛ ویراپی هم با «amount_mode» در ping آن را تنظیم می‌کند)</label><br>
+    <p>محدوده و جهت دنباله فقط در حالت «کد یکتا» کاربرد دارند.</p>
       <label>جهت مبلغ یکتا: <select name="deposit_unique_direction">
         <option value="add" <?= $uq['direction'] !== 'subtract' ? 'selected' : '' ?>>افزایش مبلغ</option>
         <option value="subtract" <?= $uq['direction'] === 'subtract' ? 'selected' : '' ?>>کاهش مبلغ (تخفیف جزئی یکتا، بدون افزایش قیمت)</option>
@@ -157,15 +174,17 @@ $tok = (string) $s['deposit_api_token'];
       <?php endforeach; ?>
       <p><small>امضای HMAC، بازهٔ زمانی ±۳۰۰ ثانیه، محدودیت نرخ، سقف حجم درخواست، جلوگیری از تکرار و قفل تأیید همیشه روشن‌اند و از این صفحه یا هیچ تنظیمی خاموش نمی‌شوند. عددهای بالا فقط می‌توانند تطبیق را سخت‌گیرتر کنند.</small></p>
       <hr>
+    </details><details><summary>خواندن رسید با هوش مصنوعی</summary>
       <label><input type="checkbox" name="ocr_enabled" value="1" <?= $on('ocr_enabled') ?>> خواندن خودکار رسید (OCR)</label><br>
       <label>نشانی chat/completions: <input type="url" name="ocr_endpoint" value="<?= $h($s['ocr_endpoint']) ?>" dir="ltr" style="width:340px"></label><br>
       <label>مدل: <input type="text" name="ocr_model" value="<?= $h($s['ocr_model']) ?>" dir="ltr"></label><br>
       <label>کلید (خالی = بدون تغییر<?= $s['ocr_key'] !== '' ? '، ذخیره شده' : '' ?>): <input type="password" name="ocr_key" value="" autocomplete="off" dir="ltr"></label><br>
       <label>کمترین اطمینان: <input type="number" step="0.05" min="0.7" max="1" name="ocr_min_conf" value="<?= $h($s['ocr_min_conf']) ?>" dir="ltr" style="width:80px"></label><br>
+    </details>
       <button class="btn btn-primary" type="submit">ذخیره</button>
     </form>
     <hr>
-    <h3>شماره حساب و شماره شبا (برای هر کارت)</h3>
+    <h3 id="accounts">حساب‌های بانکی</h3>
     <p>این شماره‌های اختیاری فقط برای همان کارت بانکی به مشتری نشان داده می‌شوند. شماره حساب کامل (۵ تا ۳۴ رقم، با فاصله یا خط تیره) و شبای ۲۴ رقمی معتبر (با IR یا بدون آن) را وارد کنید. برای پاک کردن هر مقدار، فیلد آن را خالی و ذخیره کنید. کارت جدید را از منوی کارت‌به‌کارت ربات ثبت کنید.</p>
     <?php $cards = vb_dep_cards($pdo); if (!$cards): ?><p>کارت بانکی ثبت نشده است.</p><?php endif; ?>
     <?php foreach ($cards as $card): $details = vb_dep_card_details($card); ?>
@@ -179,7 +198,7 @@ $tok = (string) $s['deposit_api_token'];
       <button class="btn btn-primary" type="submit">ذخیره این کارت</button>
     </form>
     <?php endforeach; ?>
-    <hr>
+    <hr><h3>اتصال گوشی و مدیریت کلیدها</h3>
     <form method="post" style="display:inline">
       <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="action" value="show_qr">
       <label>نام: <input type="text" name="qr_name" value="ویرابات" maxlength="40"></label>
@@ -207,7 +226,7 @@ $tok = (string) $s['deposit_api_token'];
 
 <div class="card fade-up d1" style="margin-top:14px">
   <div class="card-head"><div class="card-title">آخرین واریزها</div></div>
-  <div class="card-body"><table class="table"><thead><tr><th>#</th><th>زمان پیامک</th><th>مبلغ (ریال)</th><th>منبع</th><th>وضعیت</th><th>فاکتور</th></tr></thead><tbody>
+  <div class="card-body" style="overflow-x:auto"><table class="table"><thead><tr><th>#</th><th>زمان پیامک</th><th>مبلغ (ریال)</th><th>منبع</th><th>وضعیت</th><th>فاکتور</th></tr></thead><tbody>
   <?php foreach ($deps as $d): ?>
     <tr><td><?= (int) $d['id'] ?></td><td dir="ltr"><?= $h(vb_dep_fmt_time((int) $d['occurred_at'])) ?></td><td><?= number_format((int) $d['rial']) ?></td><td><?= $h($d['transport']) ?></td><td><?= $h($d['status'] . ($d['consumed_by'] ? ' / ' . $d['consumed_by'] : '')) ?></td><td dir="ltr"><?= $h($d['id_order'] ?? '') ?></td></tr>
   <?php endforeach; ?>
@@ -216,7 +235,7 @@ $tok = (string) $s['deposit_api_token'];
 
 <div class="card fade-up d2" style="margin-top:14px">
   <div class="card-head"><div class="card-title">حالت سایه: تصمیم ربات در برابر تصمیم ادمین</div></div>
-  <div class="card-body"><table class="table"><thead><tr><th>فاکتور</th><th>تصمیم ربات</th><th>دلیل</th><th>واریز</th><th>وضعیت واقعی</th></tr></thead><tbody>
+  <div class="card-body" style="overflow-x:auto"><table class="table"><thead><tr><th>فاکتور</th><th>تصمیم ربات</th><th>دلیل</th><th>واریز</th><th>وضعیت واقعی</th></tr></thead><tbody>
   <?php foreach ($shadow as $r): ?>
     <tr><td dir="ltr"><?= $h($r['id_order']) ?></td><td><?= $h($r['outcome']) ?></td><td><?= $h($r['reason']) ?></td><td><?= $h($r['deposit_id'] ?? '') ?></td><td><?= $h(($r['payment_Status'] ?? '') . ($r['confirmed_by'] ? ' / ' . $r['confirmed_by'] : '')) ?></td></tr>
   <?php endforeach; ?>
