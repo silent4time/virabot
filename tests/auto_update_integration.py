@@ -181,7 +181,7 @@ def main():
     db_assertions(args.app, "SELECT inboundid FROM marzban_panel WHERE name_panel='fixture-eylan'", "wireguard")
     icon = php(args.app, "panel/favicon.php")
     assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
-    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service"):
+    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about"):
         html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
             $_SESSION=['admin_user'=>'fixture-admin','flash_success'=>'fixture'];
@@ -195,11 +195,43 @@ def main():
         assert b'favicon.php' in html and b'href="deposit.php"' not in html.split(b'</aside>')[0]
         if page == "network":
             assert b'fixture-eylan' in html and html.count(b'data-mode=') >= 16
+        if page == "about":
+            assert b'href="about.php"' in html and b'id="installProgress"' in html and b'value="check"' in html
         if page == "health":
             assert b'name="cmd" value="bale"' in html
         if page == "deposit":
             assert b'name="deposit_auto"' in html and b'name="deposit_unique_amount"' not in html
-    print("Verified eleven panel routes, network registrations and favicon against MariaDB.")
+    import time
+    about = """
+        function mv_secure_session() {}
+        $_SESSION=['admin_user'=>'fixture-admin'];
+        $_SERVER['SCRIPT_NAME']='/panel/about.php';
+        $_SERVER['HTTP_HOST']='example.invalid';
+        $_SERVER['REQUEST_METHOD']='GET';
+        chdir('panel');
+    """
+    def request_about(code):
+        return php(args.app, "-d", "disable_functions=curl_exec", "-r",
+                   about + code + "require 'about.php';")
+    snapshot = json.loads(request_about("$_GET['status']=1;"))
+    assert snapshot["done"] == snapshot["max"] == 6 and not snapshot["active"]
+    check = "$_SERVER['REQUEST_METHOD']='POST'; $_POST['cmd']='check';"
+    denied = request_about(check + "register_shutdown_function(function(){echo http_response_code();});")
+    assert denied.rstrip().endswith(b"403")
+    cache = args.app / "storage/update_release_cache.json"
+    previous = cache.read_bytes() if cache.exists() else None
+    try:
+        for version in (target, "99.99.99"):
+            cache.write_text(json.dumps(dict(ok=True, version=version, cached_at=int(time.time()))))
+            page_html = request_about(check + "$_SESSION['csrf']=$_POST['_csrf']='fixture';")
+            assert (b'value="install"' in page_html) == (version != target)
+            assert version.encode() in page_html
+    finally:
+        if previous is None:
+            cache.unlink(missing_ok=True)
+        else:
+            cache.write_bytes(previous)
+    print("Verified twelve panel routes, network registrations and favicon against MariaDB.")
     assert (args.app / "config.php").read_bytes() == config_before
     db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
     dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"
