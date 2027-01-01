@@ -54,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if(isset($_POST['bonus']) && (!empty($bonus[$id]) || $id==='statusnowpayment')){
             $key=$id==='statusnowpayment'?'cashbacknowpayment':'chashback'.$bonus[$id];$val=trim((string)$_POST['bonus']);
             $valid=preg_match('/^(100|[1-9]?[0-9])$/D',$val);
-        }elseif(isset($_POST['wallet']) && in_array($id,['digistatus','statusSwapWallet','statusiranpay3'],true)){
+        }elseif(isset($_POST['wallet']) && in_array($id,['digistatus','statusSwapWallet','statustarnado','statusiranpay3'],true)){
             $key='walletaddress';$val=trim((string)$_POST['wallet']);
             $valid=preg_match('/^T[1-9A-HJ-NP-Za-km-z]{33}$/D',$val);
         }else{$valid=false;}
@@ -185,7 +185,7 @@ include __DIR__ . '/inc/layout_head.php';
         <form method="post"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
         <label>درصد<input type="number" min="0" max="100" required name="bonus" value="<?= htmlspecialchars($ranges[$id==='statusnowpayment'?'cashbacknowpayment':'chashback'.$bonus[$id]]??'0') ?>"></label>
         <button class="btn btn-ghost">ثبت درصد</button></form></details><?php endif ?>
-        <?php if(in_array($id,['digistatus','statusSwapWallet','statusiranpay3'],true)): ?>
+        <?php if(in_array($id,['digistatus','statusSwapWallet','statustarnado','statusiranpay3'],true)): ?>
         <details style="width:100%"><summary>کیف پول مشترک ترون</summary><p dir="ltr" style="overflow-wrap:anywhere"><?= htmlspecialchars($ranges['walletaddress']??'—') ?></p>
         <form method="post" onsubmit="return confirm('نشانی دریافت برای همهٔ روش‌های وابسته تغییر کند؟')"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
         <label>نشانی جدید TRX<input name="wallet" dir="ltr" required maxlength="34"></label><button class="btn btn-ghost">تغییر کیف پول مشترک</button></form></details><?php endif ?>

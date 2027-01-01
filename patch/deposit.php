@@ -857,11 +857,19 @@ function vb_dep_close_notices(PDO $pdo, string $order_id, ?string $decision = nu
             if (function_exists('Editmessagetext')) {
                 $label = $decision === null ? vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id))
                     : $decision . ' · ' . htmlspecialchars($order_id);
-                Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
+                try {
+                    $reply = Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
+                } catch (Throwable $e) {
+                    continue;
+                }
+                if (empty($reply['ok']) && !preg_match('/message (is not modified|to edit not found)/i', (string)($reply['description'] ?? ''))) {
+                    continue;
+                }
+                $pdo->prepare('DELETE FROM payment_admin_notices WHERE id_order = ? AND chat_id = ? AND message_id = ?')
+                    ->execute([$order_id,$r['chat_id'],$r['message_id']]);
                 $n++;
             }
         }
-        $pdo->prepare('DELETE FROM payment_admin_notices WHERE id_order = ?')->execute([$order_id]);
     } catch (Throwable $e) {
         error_log('vb_dep_close_notices: ' . $e->getMessage());
     }

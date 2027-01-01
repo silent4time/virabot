@@ -5,6 +5,7 @@ require_once __DIR__.'/inc/icons.php';
 header('Cache-Control: no-store');
 $id=$_SESSION['v6_owner'];
 function sec_html($v){return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
+$recovered=($_SESSION['recovered_until']??0)>time();
 $enabled=db_count($pdo,'SELECT COUNT(*) FROM vb_mfa WHERE owner=?',[$id]);
 if($_SERVER['REQUEST_METHOD']==='POST'){
     csrf_check_post();
@@ -35,7 +36,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     $_SESSION['backup_code']=$recovery;
                     $ok=true;
                 }
-            }elseif($enabled && $cmd==='disable' && v6_second($pdo,$id,$code)){
+            }elseif($enabled && $cmd==='disable' && ($recovered || v6_second($pdo,$id,$code))){
+                unset($_SESSION['recovered_until']);
                 db_query($pdo,'DELETE FROM vb_mfa WHERE owner=?',[$id]);
                 $ok=true;
             }
@@ -62,7 +64,8 @@ $setup=!$enabled && ($_SESSION['setup']['expires']??0)>time();
 <form method="post" style="display:grid;gap:12px;max-width:440px;margin:14px 0">
 <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
 <label>رمز ورود<input type="password" class="input" name="password" required autocomplete="current-password"></label>
-<?php if($enabled||$setup): ?><label>کد رمزساز یا بازیابی<input class="input" name="otp" dir="ltr" autocomplete="one-time-code" required></label><?php endif ?>
+<?php if($recovered): ?><p>کد بازیابی مصرف شد. تا پنج دقیقه پس از ورود، با رمز حساب ورود دومرحله‌ای را غیرفعال کنید و دوباره آن را راه‌اندازی کنید.</p>
+<?php elseif($enabled||$setup): ?><label>کد رمزساز یا بازیابی<input class="input" name="otp" dir="ltr" autocomplete="one-time-code" required></label><?php endif ?>
 <button class="btn btn-primary" name="cmd" value="<?= $enabled?'disable':($setup?'enable':'begin') ?>"><?= $enabled?'غیرفعال کردن ورود دومرحله‌ای':($setup?'تأیید و فعال‌سازی':'راه‌اندازی رمزساز') ?></button>
 <a href="settings.php?tab=security">تغییر رمز ورود</a></form></div></section>
 <section class="card" style="margin-bottom:16px"><div class="card-body"><h3>نشست‌های فعال · آخرین فعالیت</h3>

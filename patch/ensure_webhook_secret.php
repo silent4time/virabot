@@ -52,7 +52,7 @@ $ENABLE_TELEGRAM = $ENABLE_BALE = false;
     ob_start();
     try {
         require $cfgFile;
-        if (getenv('VIRABOT_AUTO_UPDATE') === '1') {
+        if (isset($pdo) && $pdo instanceof PDO) {
             // The live bot gives DB-stored Bale token overrides precedence
             // over the original config; check the same effective credentials.
             if (!empty($TELEGRAM_APIKEY)) {

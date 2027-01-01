@@ -27,4 +27,28 @@ if(function_exists('sodium_crypto_secretbox')){
     check6(v6_second($pdo,7,$code) && !v6_second($pdo,7,$code),'replay');
     check6(v6_second($pdo,7,$recovery) && !v6_second($pdo,7,$recovery),'recovery');
 }
+require_once __DIR__.'/../patch/deposit.php';
+function Editmessagetext($chat,$mid,$text,$keyboard){
+    if(($GLOBALS['unavailable']??'')===(string)$chat)return ['ok'=>false];
+    $GLOBALS['edits'][(string)$chat]=[$mid,$text,json_decode($keyboard,true)];
+    return ['ok'=>true];
+}
+$pdo->exec('CREATE TABLE payment_admin_notices(id_order TEXT,chat_id TEXT,message_id INTEGER,platform TEXT)');
+foreach(['confirmed','reject'] as $decision){
+    $edits=[];
+    foreach(['123456','9000000123456'] as $chat){
+        vb_dep_store_notice($pdo,'order6',$chat,['result'=>['message_id'=>19]]);
+    }
+    check6(vb_dep_close_notices($pdo,'order6',$decision)===2,'both notices closed');
+    foreach(['123456','9000000123456'] as $chat){
+        check6($edits[$chat][2]===['inline_keyboard'=>[]] && str_contains($edits[$chat][1],$decision),'review buttons removed');
+    }
+    check6(vb_dep_close_notices($pdo,'order6',$decision)===0,'idempotent close');
+}
+$unavailable='9000000123456';
+foreach(['123456',$unavailable] as $chat)vb_dep_store_notice($pdo,'retry',$chat,['result'=>['message_id'=>23]]);
+check6(vb_dep_close_notices($pdo,'retry','paid')===1,'first merchant notice');
+check6(db_count($pdo,'SELECT COUNT(*) FROM payment_admin_notices WHERE chat_id=?',[$unavailable])===1,'failed notice retained');
+$unavailable='';
+check6(vb_dep_close_notices($pdo,'retry','paid')===1 && !db_count($pdo,'SELECT COUNT(*) FROM payment_admin_notices'),'only remaining notice retried');
 echo "Panel session and authentication tests passed\n";

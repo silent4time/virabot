@@ -40,8 +40,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         vp_audit('bot.'.$which.'.checked','getMe');
         vp_done($title.' · '.preg_replace('/[^a-z0-9_]/i','',$me['username']??'').' · '.$state);
     }
-    if($cmd==='rotate' && preg_match('/^([0-9]+):/',$current,$m) && (string)$me['id']!==$m[1])
+    if($cmd==='rotate'){
+        $priorId=preg_match('/^([0-9]+):/',$current,$m)?$m[1]:(string)(v6_bot_request($origin,$current,'getMe')['id']??'');
+        if($priorId==='' || (string)$me['id']!==$priorId)
         vp_done('کلید متعلق به ربات فعلی نیست.','error');
+    }
     $secret=$WEBHOOK_SECRET_TOKEN??'';
     if(empty($domainhosts)||strlen($secret)<16)vp_done('دامنه یا کلید وب‌هوک روی سرور آماده نیست.','error');
     $url='https://'.rtrim($domainhosts,'/').'/index.php'.($which==='bale'?'?platform=bale&secret='.rawurlencode($secret):'');

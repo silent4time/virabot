@@ -164,6 +164,26 @@ def main():
     php(args.app, "-r", """require 'config.php';
         $pdo->exec("INSERT INTO vb_sessions(sid,owner,client,seen) VALUES (". $pdo->quote(hash("sha256",session_id())) .",712345,1,".time().")");
         $pdo->exec("INSERT INTO admin(id_admin,username,password,rule) VALUES ('712345','fixture-admin','disabled','administrator')");""")
+    php(args.app, "-r", """
+        require 'config.php';
+        $pdo->prepare("UPDATE admin SET password=? WHERE username='fixture-admin'")->execute([password_hash('fixture-pass-6',PASSWORD_DEFAULT)]);
+    """)
+    login = php(args.app, "-r", """
+        ini_set('session.save_path',sys_get_temp_dir());
+        session_start();
+        $_SESSION=['csrf'=>'fixture'];
+        $_SERVER['REQUEST_METHOD']='POST';
+        $_SERVER['HTTP_HOST']='example.invalid';
+        $_SERVER['SCRIPT_NAME']='/panel/login.php';
+        $_POST=['_csrf'=>'fixture','username'=>'fixture-admin','password'=>'fixture-pass-6'];
+        register_shutdown_function(function(){
+            if(($_SESSION['v6_owner']??'')==='712345' && v6_session_ok($GLOBALS['pdo'],712345))echo 'LOGIN_OK';
+            if(session_status()===PHP_SESSION_ACTIVE)session_destroy();
+        });
+        chdir('panel');
+        require 'login.php';
+    """)
+    assert b'LOGIN_OK' in login, 'new panel login did not register a session'
     for kind in ("marzban","pasarguard","eylan","Manualsale","nvpanel","nexguard"):
         php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}

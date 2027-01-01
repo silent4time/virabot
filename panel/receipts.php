@@ -1,6 +1,17 @@
 <?php
 require __DIR__.'/inc/operations.php';
 $pending="payment_Status='waiting' AND Payment_Method IN ('cart to cart','arze digital offline')";
+if($_SERVER['REQUEST_METHOD']==='POST' && vp_input('decision')==='retry_notices'){
+    $order=vp_input('order');
+    $state=db_fetchAll($pdo,'SELECT payment_Status FROM Payment_report WHERE id_order=?',[$order]);
+    if(count($state)!==1 || !in_array($state[0]['payment_Status'],['paid','reject'],true))
+        vp_done('وضعیت نهایی مشخص نیست.','warning');
+    require_once __DIR__.'/../botapi.php';
+    $done=vb_dep_close_notices($pdo,$order,$state[0]['payment_Status']==='paid'?'پرداخت تأیید شد':'پرداخت رد شد');
+    $left=db_count($pdo,'SELECT COUNT(*) FROM payment_admin_notices WHERE id_order=?',[$order]);
+    vp_audit($left?'receipt.sync.failed':'receipt.sync',$order);
+    vp_done("پیام بسته‌شده $done · باقی‌مانده $left",$left?'warning':'success');
+}
 if (isset($_GET['photo']) || $_SERVER['REQUEST_METHOD']==='POST') {
     $id=(int)($_GET['photo']??$_POST['id']??0);
     $row=db_fetch($pdo,"SELECT * FROM Payment_report WHERE id=? AND $pending",[$id]);
@@ -50,6 +61,15 @@ if (isset($_GET['photo']) || $_SERVER['REQUEST_METHOD']==='POST') {
 $page=max(1,(int)($_GET['p']??1));
 $rows=db_fetchAll($pdo,"SELECT * FROM Payment_report WHERE $pending ORDER BY id ASC LIMIT 21 OFFSET ".(20*($page-1)));
 vp_head('رسیدهای منتظر بررسی','receipts','پیش از تأیید، مبلغ واریزی را در حساب بانک بررسی کنید. تأیید، شارژ یا تحویل سفارش را اجرا می‌کند.');
+$unsynced=db_fetchAll($pdo,"SELECT n.id_order,COUNT(*) AS remaining FROM payment_admin_notices n JOIN Payment_report p ON p.id_order=n.id_order WHERE p.payment_Status IN ('paid','reject') GROUP BY n.id_order LIMIT 30");
+if($unsynced): ?>
+<section class="card"><h3>پیام‌های باز پس از بررسی رسید</h3>
+<p>فقط دکمه‌های مدیریت پیام‌های باقی‌مانده بسته می‌شود. موجودی و وضعیت پرداخت تغییر نمی‌کند.</p>
+<?php foreach($unsynced as $notice): ?><form method="post"><?php vp_csrf() ?>
+<input type="hidden" name="order" value="<?= ve($notice['id_order']) ?>">
+<bdi><?= ve($notice['id_order']) ?></bdi> · <?= (int)$notice['remaining'] ?> پیام
+<button class="btn btn-ghost" name="decision" value="retry_notices">تلاش دوباره</button></form><?php endforeach ?>
+</section><?php endif;
 if (!$rows) echo '<div class="card">رسید منتظر بررسی وجود ندارد.</div>';
 foreach(array_slice($rows,0,20) as $r):
 $amount=vb_dep_expected_toman($pdo,$r['id_order'],$r['price']);

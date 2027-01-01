@@ -54,12 +54,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       clear_login_rate('user:' . mb_strtolower($username));
       session_regenerate_id(true);
       $_SESSION=[];
+      if(strlen(trim((string)($_POST['otp']??'')))===24 && db_count($pdo,'SELECT COUNT(*) FROM vb_mfa WHERE owner=?',[$admin['id_admin']])){
+          $_SESSION['recovered_until']=time()+300;
+      }
       v6_session_open($pdo,$admin['id_admin']);
       db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)',[$admin['id_admin'],'web.login',v6_client(),time()]);
       $_SESSION['admin_user'] = $admin['username'];
       $_SESSION['login_time'] = time();
       flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);
-      header('Location: index.php');
+      header('Location: '.(isset($_SESSION['recovered_until'])?'security.php':'index.php'));
       exit;
     } else {
       $error = $textbotlang['panel']['loginWrongCredentials'];
