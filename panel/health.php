@@ -73,7 +73,10 @@ vp_head('عملیات و اعلان‌ها','health','گزارش فعالیت م
 <label>فاصله به ساعت<input required name="interval" type="number" min="1" max="168" value="<?= (int)($schedule['backup_interval_hours']??5) ?>"></label>
 <button class="btn btn-primary" name="cmd" value="schedule">ثبت زمان‌بندی</button></form></section>
 <?php if(isSameAdminIdentity($adminnumber,$actor['id_admin'])): ?>
-<section class="card"><h3>مدیریت لایسنس</h3><form method="post"><?php vp_csrf(); ?>
+<section class="card"><h3>مدیریت لایسنس</h3>
+<?php if(function_exists('mv_license_format_status_text') && isset($cache) && is_array($cache)): ?>
+<p style="white-space:pre-line"><?= ve(html_entity_decode(strip_tags(mv_license_format_status_text(false)),ENT_QUOTES,'UTF-8')) ?></p>
+<?php endif ?><form method="post"><?php vp_csrf(); ?>
 <button class="btn btn-ghost" name="cmd" value="verify">استعلام مجوز فروش</button>
 <label>کلید جایگزین<input type="password" name="key" autocomplete="new-password" dir="ltr"></label>
 <button class="btn btn-primary" name="cmd" value="license" onclick="return confirm('کلید کنونی جایگزین شود؟')">ثبت کلید جدید</button></form></section>

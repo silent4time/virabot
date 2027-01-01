@@ -162,11 +162,12 @@ def main():
     assert (args.app / "VERSION").read_text().strip() == target
     db_assertions(args.app, "SELECT enabled FROM card_number WHERE namecard='ci-fixture'", 1)
     php(args.app, "-r", """require 'config.php';
+        $pdo->exec("INSERT INTO vb_sessions(sid,owner,client,seen) VALUES (". $pdo->quote(hash("sha256",session_id())) .",712345,1,".time().")");
         $pdo->exec("INSERT INTO admin(id_admin,username,password,rule) VALUES ('712345','fixture-admin','disabled','administrator')");""")
     for kind in ("marzban","pasarguard","eylan","Manualsale","nvpanel","nexguard"):
         php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
-            $_SESSION=['admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
+            $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
             $_SERVER['REQUEST_METHOD']='POST';
             $_SERVER['SCRIPT_NAME']='/panel/network.php';
             $_SERVER['HTTP_HOST']='example.invalid';
@@ -181,14 +182,32 @@ def main():
     db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-nexguard' AND type='marzban' AND version_panel='1' AND username_panel='@nexguard:api'", 1)
     db_assertions(args.app, "SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-nvpanel' AND type='nvpanel' AND password_panel='fixture-token'", 1)
     db_assertions(args.app, "SELECT inboundid FROM marzban_panel WHERE name_panel='fixture-eylan'", "wireguard")
+    for field,value in (("priceextravolume","3500"),("maintime","3")):
+        php(args.app,"-r","""
+            function mv_secure_session() {}
+            $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
+            $_SERVER['REQUEST_METHOD']='POST';
+            $_SERVER['SCRIPT_NAME']='/panel/network.php';
+            $_SERVER['HTTP_HOST']='example.invalid';
+            require 'config.php';
+            $id=$pdo->query("SELECT id FROM marzban_panel WHERE name_panel='fixture-marzban'")->fetchColumn();
+            $_POST=['_csrf'=>'fixture-csrf','id'=>(string)$id,'action'=>'rates','group'=>'n',$argv[1]=>$argv[2]];
+            chdir('panel');
+            require 'network.php';
+        """,field,value)
+        db_assertions(args.app,f"SELECT JSON_UNQUOTE(JSON_EXTRACT({field},'$.n')) FROM marzban_panel WHERE name_panel='fixture-marzban'",value)
+    db_assertions(args.app,"SELECT JSON_UNQUOTE(JSON_EXTRACT(priceextravolume,'$.f')) FROM marzban_panel WHERE name_panel='fixture-marzban'","4000")
+    assert (args.app/"panel/sw.js").is_file()
+    assert json.loads((args.app/"panel/manifest.webmanifest").read_text())["display"]=="standalone"
     icon = php(args.app, "panel/favicon.php")
     assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
-    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about"):
+    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
         html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
-            $_SESSION=['admin_user'=>'fixture-admin','flash_success'=>'fixture'];
+            $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','flash_success'=>'fixture'];
             $_SERVER['REQUEST_METHOD']='GET';
             $_SERVER['SCRIPT_NAME']='/panel/'.$argv[1].'.php';
+            if ($argv[1]==='search') $_GET['q']='fixture';
             $_SERVER['HTTP_HOST']='example.invalid';
             chdir('panel');
             require $argv[1].'.php';
@@ -199,6 +218,12 @@ def main():
             assert b'fixture-eylan' in html and html.count(b'data-mode=') >= 17
             assert b'nx_key_fixture' not in html and b'fixture-token' not in html and html.index(b'id="create"') < html.index(b'fixture-eylan')
             assert b'href="#create"' not in html
+        if page == 'security':
+            assert b'value="others"' in html
+        if page == 'search':
+            assert b'name="q"' in html
+        if page == 'index':
+            assert b'class="vbars"' in html
         if page == "about":
             assert b'href="about.php"' in html and b'id="installProgress"' in html and b'value="check"' in html
         if page == "health":
@@ -208,7 +233,7 @@ def main():
     import time
     about = """
         function mv_secure_session() {}
-        $_SESSION=['admin_user'=>'fixture-admin'];
+        $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin'];
         $_SERVER['SCRIPT_NAME']='/panel/about.php';
         $_SERVER['HTTP_HOST']='example.invalid';
         $_SERVER['REQUEST_METHOD']='GET';
@@ -235,7 +260,7 @@ def main():
             cache.unlink(missing_ok=True)
         else:
             cache.write_bytes(previous)
-    print("Verified twelve panel routes, network registrations and favicon against MariaDB.")
+    print("Verified fifteen panel routes, network registrations and favicon against MariaDB.")
     assert (args.app / "config.php").read_bytes() == config_before
     db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
     dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"

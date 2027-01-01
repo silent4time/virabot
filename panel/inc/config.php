@@ -46,6 +46,7 @@ function db_count(PDO $pdo, string $sql, array $params = []): int
 {
     return (int) db_query($pdo, $sql, $params)->fetchColumn();
 }
+require_once __DIR__.'/security.php';
 function require_auth(): void
 {
     mv_secure_session();
@@ -56,11 +57,25 @@ function require_auth(): void
     }
     try {
         $admin = db_fetch($pdo, "SELECT id_admin FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
-        if (!$admin) {
+        if (!$admin || !v6_session_ok($pdo,$admin['id_admin'])) {
             session_destroy();
             header('Location: login.php');
             exit;
         }
+        header('Cache-Control: private, no-store');
+        if(($_SERVER['REQUEST_METHOD']??'GET')==='POST' && isset($_SESSION['csrf']) && is_string($_POST['_csrf']??null)
+            && hash_equals($_SESSION['csrf'],$_POST['_csrf'])){
+            $route=basename($_SERVER['SCRIPT_NAME']??'');
+            if(preg_match('/^[a-z_]+\.php$/D',$route)){
+                db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)',[$admin['id_admin'],'web.request',$route,time()]);
+            }
+        }
+        register_shutdown_function(static function()use($pdo,$admin){
+            $last=error_get_last();
+            if(!$last || !in_array($last['type'],[E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR,E_USER_ERROR],true))return;
+            try{db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)',
+                [$admin['id_admin'],'web.error',basename($last['file']).'#'.$last['line'],time()]);}catch(Throwable $ignored){}
+        });
     } catch (Exception $e) {
         session_destroy();
         header('Location: login.php');

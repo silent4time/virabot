@@ -21,6 +21,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             case 'remove':
                 if(!isSameAdminIdentity($adminnumber,$actor['id_admin']) || isSameAdminIdentity($adminnumber,$id)
                     || !preg_match('/^[1-9][0-9]{3,18}$/D',$id))throw new InvalidArgumentException();
+                db_query($pdo,'DELETE FROM vb_sessions WHERE owner=?',[$id]);
+                db_query($pdo,'DELETE FROM vb_mfa WHERE owner=?',[$id]);
                 db_query($pdo,'DELETE FROM admin WHERE id_admin=? AND id_admin<>?',[$id,$actor['id_admin']]);
                 break;
             case 'admin':
@@ -84,7 +86,7 @@ vp_head('مدیران و فروش','team','نقش‌ها از جدول مشتر�
 <label>شناسه کاربر<input name="id" required dir="ltr"></label><label>گروه قیمت<select name="role"><option value="n">نماینده</option><option value="n2">نماینده پیشرفته</option><option value="f">کاربر عادی</option></select></label>
 <label>سقف اعتبار نماینده پیشرفته (تومان)<input name="credit" type="number" min="0" placeholder="خالی = بدون تغییر"></label>
 <button class="btn btn-primary" name="cmd" value="agent">ثبت گروه</button>
-<a href="product.php">محصولات و قیمت گروه‌ها</a><a href="users.php?status=block">کاربران مسدود</a></form>
+<a href="network.php">تعرفه و محدودیت هر پنل</a><a href="product.php">محصولات و قیمت گروه‌ها</a><a href="users.php?status=block">کاربران مسدود</a></form>
 <div class="ops-table" tabindex="0" role="region" aria-label="جدول با پیمایش افقی"><table><tr><th>شناسه</th><th>نام</th><th>گروه</th></tr>
 <?php foreach(db_fetchAll($pdo,"SELECT id,username,agent FROM user WHERE agent IN ('n','n2') ORDER BY id LIMIT 100") as $u): ?>
 <tr><td><?= ve($u['id']) ?></td><td><?= ve($u['username']) ?></td><td><?= ve(user_role_label($u['agent'])) ?></td></tr><?php endforeach; ?></table></div></div>

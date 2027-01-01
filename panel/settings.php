@@ -31,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
             "UPDATE admin SET password = ? WHERE username = ?",
             [password_hash($new, PASSWORD_BCRYPT, ['cost' => 12]), $_SESSION['admin_user']]
         );
+        db_query($pdo,'DELETE FROM vb_sessions WHERE owner=? AND sid<>?',[$_SESSION['v6_owner'],v6_token()]);
         flash('success', $textbotlang['panel']['settingsPasswordChanged']);
     }
     header('Location: settings.php?tab=security');

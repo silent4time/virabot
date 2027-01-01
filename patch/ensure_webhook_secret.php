@@ -58,6 +58,10 @@ $ENABLE_TELEGRAM = $ENABLE_BALE = false;
             if (!empty($TELEGRAM_APIKEY)) {
                 $APIKEY = $TELEGRAM_APIKEY;
             }
+            if (!empty($ENABLE_TELEGRAM) && isset($pdo) && $pdo instanceof PDO) {
+                $override=$pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay='telegram_bot_token'")->fetchColumn();
+                if(is_string($override) && $override!=='')$APIKEY=$override;
+            }
             if (!empty($ENABLE_BALE) && isset($pdo) && $pdo instanceof PDO) {
                 $st = $pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay='bale_bot_token'");
                 $override = $st->fetchColumn();

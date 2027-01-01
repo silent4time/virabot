@@ -259,6 +259,11 @@ function vb_dep_migrate(PDO $pdo): array
     $done = [];
     $mysql = vb_dep_is_mysql($pdo);
     $logId = $mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_expenses (period CHAR(7) PRIMARY KEY, total BIGINT NOT NULL, actor VARCHAR(50), changed BIGINT)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_sessions (sid CHAR(64) PRIMARY KEY, owner VARCHAR(50) NOT NULL, client VARCHAR(100), seen BIGINT NOT NULL)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_mfa (owner VARCHAR(50) PRIMARY KEY, sealed VARCHAR(200) NOT NULL, slot BIGINT NOT NULL, recovery CHAR(64))");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_read_events (owner VARCHAR(50) PRIMARY KEY, last_id BIGINT NOT NULL)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_panel_health (panel_id BIGINT PRIMARY KEY, checked BIGINT, latency INT, reachable INT)");
     $pdo->exec("CREATE TABLE IF NOT EXISTS vb_panel_log (id $logId, actor VARCHAR(50), event VARCHAR(80), reference VARCHAR(100), created BIGINT)");
     if ($mysql) {
         $ddl = [

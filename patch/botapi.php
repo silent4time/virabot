@@ -1,5 +1,12 @@
 <?php
 require_once 'config.php';
+if(!empty($ENABLE_TELEGRAM) && isset($pdo)){
+    try{
+        $v6Telegram=$pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay='telegram_bot_token'")->fetchColumn();
+        if(is_string($v6Telegram) && $v6Telegram!=='')$APIKEY=$TELEGRAM_APIKEY=$v6Telegram;
+        unset($v6Telegram);
+    }catch(Throwable $ignored){}
+}
 
 // اگر ادمین از داخلِ پنلِ مدیریت، توکن/آیدیِ بله را ویرایش کرده باشد
 // (در جدولِ PaySetting ذخیره می‌شود)، آن مقدار به مقدارِ config.php

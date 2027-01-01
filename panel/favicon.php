@@ -17,4 +17,9 @@ for($x=0;$x<22;$x++)for($y=0;$y<22;$y++){
     if(($x-21.5)**2+($y-21.5)**2<=22**2)continue;
     foreach([$x,95-$x] as $i)foreach([$y,95-$y] as $j)imagesetpixel($icon,$i,$j,$clear);
 }
-imagepng($icon);
+$size=(int)($_GET['size']??96);
+if(in_array($size,[192,512],true)){
+    $scaled=imagescale($icon,$size,$size);
+    imagesavealpha($scaled,true);
+    imagepng($scaled);
+}else imagepng($icon);
