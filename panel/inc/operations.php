@@ -31,6 +31,8 @@ function vp_head($title,$nav,$lede='') {
     .ops form,.ops .bar{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:10px 0}
     .ops label{display:grid;gap:6px;max-width:100%}
     .ops input,.ops select,.ops textarea{color:inherit;background:var(--bg,#211f1b);border:1px solid #817047;border-radius:8px;padding:10px;max-width:100%;font:inherit}
+    .ops .ops-table{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+    .ops .ops-table:focus-visible{outline:2px solid #e7bb4a;outline-offset:2px}
     .ops option{background:#211f1b;color:#fff}.ops table{border-collapse:collapse;width:100%}
     .ops td,.ops th{padding:12px;text-align:right;border-bottom:1px solid #88714355;white-space:nowrap}
     .ops img{max-width:100%;max-height:420px}.ops .muted{opacity:.8}.ops a{color:#e7bb4a}

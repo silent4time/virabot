@@ -116,6 +116,13 @@ vp_head('پنل‌های شبکه','network','');
 .net-kind{font-size:.85rem;opacity:.8}
 .ops [hidden]{display:none!important}
 .ops #create{scroll-margin-top:90px}
+.ops #panel-new [data-field=url],.ops #panel-new [data-field=password]{flex:1 1 260px;min-width:0}
+.ops #panel-new input,.ops #panel-new select,.ops .net-row input:not([type=checkbox]){width:100%;min-width:0}
+@media(max-width:600px){
+ .ops #panel-new label,.ops .net-row form label:not(:has(input[type=checkbox])),.ops #panel-new button{flex:1 1 100%;min-width:0}
+ .ops .net-row form button{max-width:100%;white-space:normal}
+ .ops #panel-new input,.ops #panel-new select,.ops .net-row input{font-size:16px}
+}
 </style>
 <section class="card" id="create"><div class="net-top"><h2>افزودن پنل</h2></div>
 <form id="panel-new" method="post" autocomplete="off"><?php vp_csrf(); ?>
