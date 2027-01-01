@@ -231,10 +231,12 @@ def main():
             chdir('panel');
             require $argv[1].'.php';
         """,page,json.dumps(data))
+    php(args.app,"-r","require 'config.php'; $pdo->exec(\"INSERT INTO product (name_product,Location,one_buy_status,hide_panel) VALUES ('rename-test','fixture-pasarguard',0,'{}')\");")
     for suffix, fields, expected in [('one',{'unlimited':'on'},'unlimited'),('two',{'capacity':''},'unlimited'),('three',{'capacity':'0'},'0')]:
         name='fixture-pasar-'+suffix
         catalog_post('network',dict(action='save',name=name,**fields))
         db_assertions(args.app,f"SELECT limit_panel FROM marzban_panel WHERE name_panel='{name}'",expected)
+        db_assertions(args.app,"SELECT Location FROM product WHERE name_product='rename-test'",name)
     catalog_post('categories',dict(cmd='create',remark='fixture-test',position='5',enabled='on'))
     db_assertions(args.app,"SELECT vb_position FROM category WHERE remark='fixture-test'",5)
     catalog_post('categories',dict(cmd='save',remark='fixture-test',position='2'))
@@ -291,6 +293,7 @@ def main():
         assert b"</html>" in html, f"incomplete HTML for {page}"
         assert b'favicon.php' in html and b'href="deposit.php"' not in html.split(b'</aside>')[0]
         if page == "network":
+            assert b'class="edit-open"' in html and b'class="net-facts"' in html and b'class="net-name"' in html
             assert b'fixture-eylan' in html and html.count(b'data-mode=') >= 17
             assert b'nx_key_fixture' not in html and b'fixture-token' not in html and html.index(b'id="create"') < html.index(b'fixture-eylan')
             assert b'href="#create"' not in html

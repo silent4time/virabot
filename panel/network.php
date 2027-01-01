@@ -170,10 +170,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             if(!empty($result['error']))throw new RuntimeException();
         }catch(Throwable $e){vp_done('پنل ثبت شد. همگام‌سازی محصولات کانکتیکس را از ربات بررسی کنید.','warning');}
     }
-    vp_done('پنل ذخیره شد.');
+    flash('success','پنل ذخیره شد.');
+    header('Location: network.php?edit='.(int)$id.'#panel-'.(int)$id,true,303);
+    exit;
 }
 $panelColumns=array_merge(['id','name_panel','type','status','version_panel','limit_panel','inboundid','username_panel','url_panel','agent','inbound_deactive'],array_keys($switches),array_keys($rates),array_keys($serviceFields));
 $panels=db_fetchAll($pdo,'SELECT '.implode(',',$panelColumns).' FROM marzban_panel ORDER BY id DESC');
+$productTotals=array_column(db_fetchAll($pdo,'SELECT Location AS panel_name,COUNT(*) AS total FROM product GROUP BY Location'),'total','panel_name');
+$activeTotals=array_column(db_fetchAll($pdo,"SELECT Service_location AS panel_name,COUNT(*) AS total FROM invoice WHERE Status='active' GROUP BY Service_location"),'total','panel_name');
 vp_head('پنل‌های شبکه','network','');
 ?>
 <style>
@@ -181,14 +185,27 @@ vp_head('پنل‌های شبکه','network','');
 .net-top h2{font-size:1.1rem;margin:0}
 .ops .net-row summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:0}
 .net-row summary strong{flex:1;min-width:140px;overflow-wrap:anywhere}
-.net-row summary:after{content:"＋";color:#eab944;font-size:18px}
-.net-row[open] summary:after{content:"−"}
+.net-row details>summary:after{content:"＋";color:#eab944;font-size:18px}
+.net-row details[open]>summary:after{content:"−"}
+.net-row{scroll-margin-top:96px}
+.net-row>.net-summary{display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:12px 16px}
+.net-summary .net-line,.net-facts{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;min-width:0}
+.net-summary .net-line strong{min-width:0;flex:1 1 16rem;white-space:normal}
+.net-facts{grid-column:1/-1;color:var(--text);font-size:.84rem;line-height:1.9}
+.net-facts b{font-weight:500;opacity:.8}
+.net-row[open] .edit-open,.net-row:not([open]) .edit-close{display:none}
+.net-summary .btn{cursor:pointer}
+.ops .net-row .net-basic{border-top:1px solid var(--bd);padding-block:16px;margin:14px 0 0;gap:16px}
+.net-basic .net-name{flex:1 1 22rem;min-width:0}
+.net-basic .net-limit{flex:0 1 10rem}
+.ops .net-row details>summary{padding-block:12px}
 .net-kind{font-size:.85rem;opacity:.8}
 .ops [hidden]{display:none!important}
 .ops #create{scroll-margin-top:90px}
 .ops #panel-new [data-field=url],.ops #panel-new [data-field=password]{flex:1 1 260px;min-width:0}
 .ops #panel-new input,.ops #panel-new select,.ops .net-row input:not([type=checkbox]){width:100%;min-width:0}
 @media(max-width:600px){
+ .ops .net-row .net-basic .net-limit{flex:1 1 100%}
  .ops #panel-new label,.ops .net-row form label:not(:has(input[type=checkbox])),.ops #panel-new button{flex:1 1 100%;min-width:0}
  .ops .net-row form button{max-width:100%;white-space:normal}
  .ops #panel-new input,.ops #panel-new select,.ops .net-row input{font-size:16px}
@@ -213,19 +230,33 @@ vp_head('پنل‌های شبکه','network','');
 <p>تا وقتی صفحه باز است، دسترسی HTTPS مبدأهای عمومی هر ۹۰ ثانیه بررسی می‌شود. برای بررسی مجوز، آزمون اتصال را اجرا کنید.</p><div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
 <?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
 <?php foreach($panels as $p):
-$kind=vp_panel_kind($p); ?>
-<details data-list-item data-sort-labels="نام پنل|نوع|وضعیت" data-k0="<?= htmlspecialchars((string)($p['name_panel']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($p['type']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($p['status']??''),ENT_QUOTES) ?>" class="card net-row"><summary>
+$kind=vp_panel_kind($p);
+$panelName=$p['name_panel'];
+$capacity=$p['limit_panel']==='unlimited'?'نامحدود':(is_numeric($p['limit_panel'])?number_format((int)$p['limit_panel']):'ثبت نشده');
+$accessLabel=(['all'=>'همه']+$groups)[$p['agent']??'']??'تعیین نشده';
+$host=parse_url((string)$p['url_panel'],PHP_URL_HOST);
+?>
+<details data-list-item data-sort-labels="نام پنل|نوع|وضعیت" data-k0="<?= htmlspecialchars((string)($p['name_panel']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($p['type']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($p['status']??''),ENT_QUOTES) ?>" class="card net-row" id="panel-<?= (int)$p['id'] ?>" <?= (int)($_GET['edit']??0)===(int)$p['id']?'open':'' ?>><summary class="net-summary">
+<span class="net-line">
 <strong><?= ve($p['name_panel']) ?></strong>
 <?php if($kind!=='Manualsale'): ?><small data-check="<?= (int)$p['id'] ?>">در انتظار بررسی</small><?php endif ?>
 <span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>
-<span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></summary>
-<form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
-<label>نام فعلی<input name="name" required value="<?= ve($p['name_panel']) ?>"></label>
-<label>ظرفیت<input name="capacity" type="number" min="0" max="99999999" placeholder="بدون تغییر" value="<?= is_numeric($p['limit_panel'])?ve($p['limit_panel']):'' ?>"></label>
+<span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></span>
+<span class="btn btn-ghost"><span class="edit-open">ویرایش</span><span class="edit-close">بستن</span></span>
+<span class="net-facts">
+<span><b>ظرفیت</b> <?= ve($capacity) ?></span>
+<span><b>سرویس فعال</b> <?= number_format((int)($activeTotals[$panelName]??0)) ?></span>
+<span title="محصولات مختص این پنل، بدون محصولات مشترک"><b>محصول اختصاصی</b> <?= number_format((int)($productTotals[$panelName]??0)) ?></span>
+<span><b>دسترسی</b> <?= ve($accessLabel) ?></span>
+<?php if($host): ?><span><b>میزبان</b> <bdi dir="ltr"><?= ve($host) ?></bdi></span><?php endif ?>
+</span></summary>
+<form class="net-basic" method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+<label class="net-name">ویرایش نام پنل<input dir="auto" name="name" required value="<?= ve($p['name_panel']) ?>"></label>
+<label class="net-limit">ظرفیت<input name="capacity" type="number" min="0" max="99999999" placeholder="بدون تغییر" value="<?= is_numeric($p['limit_panel'])?ve($p['limit_panel']):'' ?>"></label>
 <label>نامحدود<input type="checkbox" name="unlimited" <?= $p['limit_panel']==='unlimited'?'checked':'' ?>></label>
 <?php if($kind==='nexguard' && $p['status']!=='active'): ?><p>پیش از فروش، گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p><?php endif; ?>
 <label>فعال<input name="active" type="checkbox" <?= ($p['status']??'')==='active'?'checked':'' ?>></label>
-<button class="btn btn-primary" name="action" value="save">ذخیره</button></form>
+<button class="btn btn-primary" name="action" value="save">ذخیره تغییرات</button></form>
 <details><summary>دسترسی و تنظیمات فروش</summary>
 <form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
 <label>گروه مجاز<select name="access"><option value="">بدون تغییر</option>
