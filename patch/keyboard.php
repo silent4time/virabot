@@ -952,6 +952,7 @@ $paymentom = json_encode([
 ]);
 $change_product = json_encode([
     'keyboard' => [
+        [['text'=>'فعال‌سازی محصول'],['text'=>'غیرفعال‌سازی محصول']],
         [['text' => $textbotlang['keyboard']['price']], ['text' => $textbotlang['keyboard']['volume']], ['text' => $textbotlang['keyboard']['time']]],
         [['text' => $textbotlang['keyboard']['productName']], ['text' => $textbotlang['keyboard']['userType']]],
         [['text' => $textbotlang['keyboard']['volumeResetType']], ['text' => $textbotlang['keyboard']['note']]],
@@ -1143,6 +1144,7 @@ $optionManualsale = json_encode([
 
 $option_nvpanel = json_encode([
     'keyboard' => [
+        [['text' => '📥 دریافت محصولات ویرانت']],
         [['text' => '📋 محصولات درگاه ViraNet'], ['text' => 'شناسه محصول ViraNet']],
         [['text' => '📄 فایل OpenVPN مشتری']],
         [['text' => $textbotlang['keyboard']['panelFeatureStatus']]],
@@ -1530,6 +1532,7 @@ function KeyboardProduct($location, $query, $pricediscount, $datakeyboard, $stat
         $valuetow = "";
     }
     while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        if(isset($result['vb_enabled']) && !(int)$result['vb_enabled'])continue;
         $hide_panel = json_decode($result['hide_panel'], true);
         if (in_array($location, $hide_panel))
             continue;
@@ -1578,7 +1581,7 @@ function KeyboardCategory($location, $agent, $backuser = "backuser")
     $stmt->execute();
     $list_category = ['inline_keyboard' => [],];
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-        $stmts = $pdo->prepare("SELECT * FROM product WHERE (Location = :location OR Location = '/all') AND category = :category AND agent = :agent");
+        $stmts = $pdo->prepare("SELECT * FROM product WHERE vb_enabled=1 AND (Location = :location OR Location = '/all') AND category = :category AND agent = :agent");
         $stmts->bindParam(':location', $location, PDO::PARAM_STR);
         $stmts->bindParam(':category', $row['remark'], PDO::PARAM_STR);
         $stmts->bindParam(':agent', $agent);
@@ -1600,7 +1603,7 @@ function KeyboardCategory($location, $agent, $backuser = "backuser")
 function keyboardTimeCategory($name_panel, $agent, $callback_data = "producttime_", $callback_data_back = "backuser", $statuscustomvolume = false, $statusbtnextend = false)
 {
     global $pdo, $textbotlang;
-    $stmt = $pdo->prepare("SELECT (Service_time) FROM product WHERE (Location = :name_panel OR Location = '/all') AND agent = :agent AND (one_buy_status = '0' OR one_buy_status IS NULL) AND CAST(Service_time AS UNSIGNED) != 1");
+    $stmt = $pdo->prepare("SELECT (Service_time) FROM product WHERE vb_enabled=1 AND (Location = :name_panel OR Location = '/all') AND agent = :agent AND (one_buy_status = '0' OR one_buy_status IS NULL) AND CAST(Service_time AS UNSIGNED) != 1");
     $stmt->bindValue(':name_panel', $name_panel, PDO::PARAM_STR);
     $stmt->bindValue(':agent', $agent, PDO::PARAM_STR);
     $stmt->execute();
@@ -1707,7 +1710,7 @@ function KeyboardCategoryGlobal($agent, $backuser = "backuser")
     $list = ['inline_keyboard' => []];
     // دسته‌هایی که حداقل یک محصول برای این agent دارند
     $stmt = $pdo->prepare("SELECT DISTINCT c.id, c.remark, c.vb_position FROM category c
-        INNER JOIN product p ON p.category = c.remark
+        INNER JOIN product p ON p.vb_enabled=1 AND p.category = c.remark
         WHERE c.vb_enabled=1 AND (p.agent = ? OR p.agent = 'all')
           AND (p.one_buy_status IS NULL OR p.one_buy_status = '0' OR p.one_buy_status = 0)
         ORDER BY c.vb_position,c.remark ASC");
@@ -1744,7 +1747,7 @@ function KeyboardPanelsForCategory($categoryRemark, $agent, $backuser = "backuse
     global $pdo, $textbotlang;
     $list = ['inline_keyboard' => []];
     $stmt = $pdo->prepare("SELECT DISTINCT m.name_panel, m.code_panel FROM marzban_panel m
-        INNER JOIN product p ON (p.Location = m.name_panel OR p.Location = '/all')
+        INNER JOIN product p ON p.vb_enabled=1 AND (p.Location = m.name_panel OR p.Location = '/all')
         WHERE m.status = 'active'
           AND (m.agent = ? OR m.agent = 'all')
           AND p.category = ?

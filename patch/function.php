@@ -2701,7 +2701,7 @@ function virabot_other_enabled()
 /** SQL condition: product (alias $a) has no usable category. */
 function virabot_other_cond($a = 'p')
 {
-    return "($a.category IS NULL OR $a.category = '' OR NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark = $a.category))";
+    return "$a.vb_enabled=1 AND ($a.category IS NULL OR $a.category = '' OR NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark = $a.category))";
 }
 
 /** Panels (active, visible to agent) that have «سایر» products for that agent. */

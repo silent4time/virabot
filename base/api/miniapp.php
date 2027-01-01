@@ -457,7 +457,7 @@ switch ($data['actions']) {
             }
             while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
                 if ($filter_category !== null) {
-                    $stmtc = $pdo->prepare("SELECT 1 FROM product WHERE (Location = :location OR Location = '/all') AND category = :category AND agent = :agent LIMIT 1");
+                    $stmtc = $pdo->prepare("SELECT 1 FROM product WHERE product.vb_enabled=1 AND (Location = :location OR Location = '/all') AND category = :category AND agent = :agent LIMIT 1");
                     $stmtc->bindValue(':location', $result['name_panel'], PDO::PARAM_STR);
                     $stmtc->bindValue(':category', $filter_category, PDO::PARAM_STR);
                     $stmtc->bindValue(':agent', $user_info['agent'], PDO::PARAM_STR);
@@ -533,7 +533,7 @@ switch ($data['actions']) {
                     $visible_panels[] = $prow['name_panel'];
                 }
                 while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
-                    $stmts = $pdo->prepare("SELECT Location FROM product WHERE category = :category AND agent = :agent");
+                    $stmts = $pdo->prepare("SELECT Location FROM product WHERE product.vb_enabled=1 AND category = :category AND agent = :agent");
                     $stmts->bindParam(':category', $result['remark'], PDO::PARAM_STR);
                     $stmts->bindParam(':agent', $user_info['agent']);
                     $stmts->execute();
@@ -567,7 +567,7 @@ switch ($data['actions']) {
                 return;
             }
             while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
-                $stmts = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = :location OR Location = '/all') AND category = :category AND agent = :agent");
+                $stmts = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = :location OR Location = '/all') AND category = :category AND agent = :agent");
                 $stmts->bindParam(':location', $panel['name_panel'], PDO::PARAM_STR);
                 $stmts->bindParam(':category', $result['remark'], PDO::PARAM_STR);
                 $stmts->bindParam(':agent', $user_info['agent']);
@@ -620,7 +620,7 @@ switch ($data['actions']) {
                 ));
                 return;
             }
-            $stmt = $pdo->prepare("SELECT (Service_time) FROM product WHERE (Location = :name_panel OR Location = '/all') AND  agent = :agent");
+            $stmt = $pdo->prepare("SELECT (Service_time) FROM product WHERE product.vb_enabled=1 AND (Location = :name_panel OR Location = '/all') AND  agent = :agent");
             $stmt->bindValue(':agent', $user_info['agent'], PDO::PARAM_STR);
             $stmt->bindValue(':name_panel', $panel['name_panel'], PDO::PARAM_STR);
             $stmt->execute();
@@ -777,7 +777,7 @@ switch ($data['actions']) {
                 $time_range_day = "AND Service_time = :trd";
                 $queryParams[':trd'] = $data['time_range_day'];
             }
-            $stmt = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = :loc OR Location = '/all')AND agent= :ag $category_remarks $time_range_day");
+            $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = :loc OR Location = '/all')AND agent= :ag $category_remarks $time_range_day");
             $stmt->execute($queryParams);
             $product_list = [];
             while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -906,6 +906,7 @@ switch ($data['actions']) {
         $usernameinvoice = select("invoice", "username", null, null, "FETCH_COLUMN");
         if (empty($data['custom_service'])) {
             $product = select("product", "*", "code_product", $data['service_id'], "select");
+            if(empty($product['vb_enabled']))$product=null;
             if (!empty($product['category'])) {
                 $visibility=$pdo->prepare("SELECT 1 FROM category WHERE remark=? AND vb_enabled=0");
                 $visibility->execute([$product['category']]);

@@ -617,6 +617,7 @@ function nvpanel_is_panel_action_text(string $text): bool
         '🔑 ویرایش کلید API',
         '🗂 دسته پیش‌فرض پنل',
         NV_CATALOG_BTN,
+        NV_IMPORT_BTN,
         '📄 فایل OpenVPN مشتری',
     ];
     if (function_exists('virabot_cat_btn_defcat')) {
@@ -682,6 +683,7 @@ function nvpanel_product_map_prompt(?PDO $pdo, array $panel): string
 
 /* ---------------------------------------------------------------- 5.8.3 catalog --- */
 
+const NV_IMPORT_BTN = '📥 دریافت محصولات ویرانت';
 const NV_CATALOG_BTN = '📋 محصولات درگاه ViraNet';
 
 /** Full marzban_panel row (url + token) for the admin's ViraNet, or []. */
@@ -762,11 +764,60 @@ function nvpanel_catalog(array $panel, int $timeout = 20): array
             'id' => $id,
             'name' => mb_substr($name, 0, 120),
             'wholesale' => $wholesale,
+            'days' => nvpanel_days($p['duration']??null),
             'duration' => mb_substr($dur, 0, 40),
         ];
     }
     $stale = is_array($body['cache'] ?? null) && !empty($body['cache']['stale']);
     return ['ok' => true, 'code' => $code === '' ? 'ok' : $code, 'products' => array_values($out), 'stale' => $stale, 'msg' => ''];
+}
+
+function nvpanel_days($duration): int
+{
+    if(!is_array($duration))return 0;
+    $unit=trim((string)($duration['unit']??''));
+    $factor=['روز'=>1,'day'=>1,'days'=>1,'ماه'=>30,'month'=>30,'months'=>30,'سال'=>365,'year'=>365][$unit]??0;
+    $value=filter_var($duration['value']??null,FILTER_VALIDATE_INT);
+    return $value>0 && $value<=999 ? $factor*$value : 0;
+}
+
+function nvpanel_import_catalog(PDO $pdo,array $panel): string
+{
+    if(($panel['type']??'')!=='nvpanel')return 'پنل ویرانت انتخاب نشده است.';
+    $catalog=nvpanel_catalog($panel);
+    if(!$catalog['ok'])return $catalog['msg'];
+    if($catalog['stale']||!$catalog['products'])return 'کاتالوگ خالی یا قدیمی است. تغییری انجام نشد.';
+    $added=$updated=$skipped=0;
+    try{
+        $pdo->beginTransaction();
+        $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $st=$pdo->prepare("SELECT name_panel,default_category FROM marzban_panel WHERE id=? AND type='nvpanel'".$lock);
+        $st->execute([$panel['id']]);
+        $current=$st->fetch(PDO::FETCH_ASSOC);
+        if(!$current||$current['name_panel']!==$panel['name_panel'])throw new RuntimeException();
+        $name=$current['name_panel'];
+        $find=$pdo->prepare('SELECT id,nv_imported FROM product WHERE Location=? AND nv_product_id=?'.$lock);
+        $insert=$pdo->prepare("INSERT INTO product(code_product,name_product,price_product,Volume_constraint,Service_time,Location,agent,category,one_buy_status,hide_panel,data_limit_reset,nv_product_id,nv_wholesale,nv_imported,vb_enabled) VALUES(?,?,0,0,?,?,'f',?,'0','{}','no_reset',?,?,1,0)");
+        $update=$pdo->prepare("UPDATE product SET name_product=?,Service_time=CASE WHEN ? > 0 THEN ? ELSE Service_time END,nv_wholesale=? WHERE id=?");
+        foreach($catalog['products'] as $p){
+            if($p['name']===''){++$skipped;continue;}
+            $find->execute([$name,$p['id']]);
+            $matches=$find->fetchAll(PDO::FETCH_ASSOC);
+            if(!$matches){
+                $insert->execute([bin2hex(random_bytes(6)),$p['name'],$p['days'],$name,$current['default_category']??'',$p['id'],$p['wholesale']]);
+                ++$added;
+            }else foreach($matches as $row){
+                if(!$row['nv_imported']){++$skipped;continue;}
+                $update->execute([$p['name'],$p['days'],$p['days'],$p['wholesale'],$row['id']]);
+                ++$updated;
+            }
+        }
+        $pdo->commit();
+        return "ویرانت · جدید: $added · به‌روز: $updated · ردشده یا دستی: $skipped. محصولات جدید غیرفعال‌اند. در محصولات وب، قیمت فروش و مدت را بررسی و سپس فعال کنید.";
+    }catch(Throwable $e){
+        if($pdo->inTransaction())$pdo->rollBack();
+        return 'ذخیرهٔ فهرست ویرانت انجام نشد.';
+    }
 }
 
 function nvpanel_toman($n): string
@@ -1003,6 +1054,12 @@ function nvpanel_admin_handle(): bool
         }
         $s = nvpanel_ovpn_admin_screen($pdo);
         sendmessage($from_id, $s['text'], $s['kb'], 'HTML');
+        return true;
+    }
+    if (($text ?? '') === NV_IMPORT_BTN) {
+        $panel=$hasPdo?nvpanel_admin_full_panel($pdo,$selected):[];
+        $result=$panel?nvpanel_import_catalog($pdo,$panel):'ابتدا پنل ویرانت را انتخاب کنید.';
+        sendmessage($from_id,nvpanel_h($result),$menu,'HTML');
         return true;
     }
     if (($text ?? '') === NV_CATALOG_BTN) {

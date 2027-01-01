@@ -1,4 +1,5 @@
 window.openEditModal = function (p) {
+    document.getElementById('edit_enabled').checked = Number(p.vb_enabled) === 1;
     document.getElementById('edit_id').value = p.id || '';
     document.getElementById('edit_name').value = p.name_product || '';
     document.getElementById('edit_price').value = p.price_product || '';

@@ -86,7 +86,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ok=curl_exec($ch)!==false && curl_getinfo($ch,CURLINFO_HTTP_CODE)>0;
         curl_close($ch);
         $recordGateway($ok?'ok':'failed');
-        flash($ok?'success':'error',$name.($ok?' پاسخ HTTPS داد. اعتبار کلید بررسی نشده است.':' پاسخ نداد. اتصال سرور را بررسی کنید.'));
+        $resultMessage=$name.($ok?' پاسخ HTTPS داد. اعتبار کلید بررسی نشده است.':' پاسخ نداد. اتصال سرور را بررسی کنید.');
+        if(($_SERVER['HTTP_X_VB_CHECK']??'')==='1'){
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['ok'=>$ok,'message'=>$resultMessage],JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        flash($ok?'success':'error',$resultMessage);
         header('Location: gateways.php'); exit;
     }
     if (isset($_POST['credential'],$accounts[$id])) {
@@ -185,7 +191,7 @@ include __DIR__ . '/inc/layout_head.php';
         <?php if ($id === 'Cartstatus' && $canEdit): ?><a href="cards.php">مدیریت کارت‌ها</a><?php endif; ?>
         <?php if ($canEdit && !$blocked && isset($hosts[$id])): ?>
         <form method="post"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
-          <button class="btn btn-ghost" name="probe">آزمون دسترسی به سرور</button>
+          <button class="btn btn-ghost" data-inline-check name="probe">آزمون دسترسی به سرور</button>
         </form>
         <?php endif; ?>
         <?php if ($canEdit && !$blocked): ?>

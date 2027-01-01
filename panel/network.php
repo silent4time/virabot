@@ -84,7 +84,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             ]);
         }catch(InvalidArgumentException $e){vp_done($e->getMessage(),'error');}
         $fields=['url_panel','username_panel','password_panel'];
-        if($kind==='eylan')$fields[]='inboundid';
+        if($kind==='eylan'){
+            $fields[]='inboundid';
+            if($old['inbound_deactive']===$old['inboundid'])$fields[]='inbound_deactive';
+        }
         if($old['url_panel']===$old['linksubx'])$fields[]='linksubx';
         $parts=[];$args=[];
         foreach($fields as $field){$parts[]=$field.'=?';$args[]=$next[$field];}
@@ -93,7 +96,27 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         vp_audit('panel.connection',$id);
         vp_done('اطلاعات اتصال جایگزین شد. آزمون اتصال را اجرا کنید.');
     }
+    if($old && $cmd==='catalog' && $old['type']==='nvpanel'){
+        require_once __DIR__.'/../nvpanel.php';
+        $message=nvpanel_import_catalog($pdo,$old);
+        vp_audit('panel.catalog',$id);
+        vp_done($message,str_starts_with($message,'ویرانت ·')?'success':'warning');
+    }
     if ($old && in_array($cmd,['probe','sync'],true)) {
+        if($old['type']==='eylan'){
+            if($cmd!=='probe')vp_done('همگام‌سازی کاربران ایلان پشتیبانی نمی‌شود.','error');
+            require_once __DIR__.'/../Eylan.php';
+            $result=eylan_request('GET','/api/v1/users/stats',$old);
+            $http=(int)($result['http_code']??0);
+            $ok=$http===200 && ($result['success']??false)===true && is_numeric($result['total_users']??null);
+            vp_audit($ok?'panel.probe.ok':'panel.probe.failed',$id);
+            vp_done($ok?'دسترسی ایلان تأیید شد. تعداد کاربران مجاز: '.(int)$result['total_users']:match($http){
+                401=>'کلید API ایلان پذیرفته نشد.',
+                403=>'مجوز آمار برای این کلید کافی نیست.',
+                404=>'مسیر آمار در این نسخه یا نشانی پیدا نشد.',
+                default=>'اتصال ایلان تأیید نشد. نشانی، گواهی و پاسخ API را بررسی کنید.'
+            },$ok?'success':'warning');
+        }
         if($old['type']==='nvpanel'){
             if($cmd!=='probe')vp_done('همگام‌سازی کاربران برای ویرانت پشتیبانی نمی‌شود.','error');
             $ok=vp_nv_authenticated($old);
@@ -163,6 +186,12 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         vp_audit('panel.save',$id);
         $pdo->commit();
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();vp_done('ثبت پنل انجام نشد.','error');}
+    if(!$old && $kind==='nvpanel'){
+        require_once __DIR__.'/../nvpanel.php';
+        try{$report=nvpanel_import_catalog($pdo,$values+['id'=>$id]);}
+        catch(Throwable $e){$report='دریافت محصولات انجام نشد. دوباره امتحان کنید.';}
+        vp_done('پنل ذخیره شد. '.$report,str_starts_with($report,'ویرانت ·')?'success':'warning');
+    }
     if(!$old && $kind==='connectix'){
         try{
             require_once __DIR__.'/../Connectix.php';
@@ -227,7 +256,7 @@ vp_head('پنل‌های شبکه','network','');
 </form>
 <p hidden id="nv-help">توکن مصرف‌کنندهٔ ViraNet با استعلام موجودی بررسی می‌شود.</p><p hidden id="nx-help">اتصال آزمایشی PasarGuard با Bearer. نشانی پایهٔ HTTPS همراه پورت، بدون مسیر و کلید نماینده با پیشوند <bdi>nx_key_</bdi> را وارد کنید. پیش از فروش گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p>
 <p class="muted">پس از ثبت، اتصال و تنظیمات سرویس را بررسی و سپس فروش را فعال کنید.</p></section>
-<p>تا وقتی صفحه باز است، دسترسی HTTPS مبدأهای عمومی هر ۹۰ ثانیه بررسی می‌شود. برای بررسی مجوز، آزمون اتصال را اجرا کنید.</p><div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
+<p>در زمان‌هایی که با صفحه کار نمی‌کنید، دسترسی HTTPS مبدأهای عمومی هر ۹۰ ثانیه بررسی می‌شود. برای بررسی مجوز، آزمون اتصال را اجرا کنید.</p><div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
 <?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
 <?php foreach($panels as $p):
 $kind=vp_panel_kind($p);
@@ -293,22 +322,33 @@ $host=parse_url((string)$p['url_panel'],PHP_URL_HOST);
 <button class="btn btn-primary" name="action" value="connection">جایگزینی اتصال</button></form></details>
 <?php endif; ?>
 <?php if($kind!=='Manualsale'): ?><form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
-<button class="btn btn-ghost" name="action" value="probe">آزمون اتصال</button>
-<?php if($kind!=='nvpanel'): ?><button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button><?php endif; ?></form><?php endif; ?>
+<button class="btn btn-ghost" data-inline-check name="action" value="probe">آزمون اتصال</button>
+<?php if($kind==='nvpanel'): ?><button class="btn btn-ghost" name="action" value="catalog" onclick="return confirm('نام و مدت محصولات واردشده از ویرانت به‌روز شود؟ قیمت فروش و وضعیت فعلی حفظ می‌شود.')">دریافت محصولات ویرانت</button><?php endif ?>
+<?php if(!in_array($kind,['nvpanel','eylan'],true)): ?><button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button><?php endif; ?></form><?php endif; ?>
 </details><?php endforeach; ?>
 <script>
 // Probe the HTTPS origin, never the credential or a customer endpoint.
 const checks=[...document.querySelectorAll('[data-check]')];
+let lastInteraction=-Infinity;
+for(const event of ['pointerdown','keydown','input','wheel','touchmove']){
+ document.addEventListener(event,()=>{lastInteraction=performance.now()},{passive:true});
+}
+function panelBusy(){
+ return document.hidden||performance.now()-lastInteraction<15000||
+   document.activeElement?.matches('input,textarea,select,[contenteditable=true]')||
+   !!document.querySelector('[data-inline-check]:disabled');
+}
 async function watchPanels(){
- if(!document.hidden){
+ if(!panelBusy()){
   for(const el of checks){
-   if(document.hidden)break;
+   if(panelBusy())break;
    try{
     const response=await fetch('reach.php',{method:'POST',body:new URLSearchParams({id:el.dataset.check,_csrf:document.querySelector('#panel-new [name=_csrf]').value})});
     if(response.redirected)return;
     const result=await response.json();
+    if(panelBusy())break;
     el.textContent=result?(Number(result.reachable)?'HTTPS · '+result.latency+' ms':'بدون پاسخ'):'بررسی دستی';
-   }catch{el.textContent='نامشخص'}
+   }catch{if(!panelBusy())el.textContent='نامشخص'}
   }
  }
  setTimeout(watchPanels,90000);

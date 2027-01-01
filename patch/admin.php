@@ -2729,7 +2729,16 @@ elseif ($datain == "systemsms") {
         step('home', $from_id);
         return;
     }
-    update("marzban_panel", "inboundid", $proto, "name_panel", $panelName);
+    $st=$pdo->prepare("UPDATE marzban_panel SET inbound_deactive=CASE WHEN inbound_deactive=inboundid THEN ? ELSE inbound_deactive END,inboundid=? WHERE name_panel=? AND type='eylan'");
+    $st->execute([$proto,$proto,$panelName]);
+    $verify=$pdo->prepare("SELECT inboundid FROM marzban_panel WHERE name_panel=? AND type='eylan'");
+    $verify->execute([$panelName]);
+    if($verify->fetchColumn()!==$proto){
+        sendmessage($from_id,'پروتکل ذخیره نشد. پنل را مجدداً انتخاب کنید.',$backadmin,'HTML');
+        return;
+    }
+    $proto=htmlspecialchars($proto,ENT_QUOTES);
+    $panelName=htmlspecialchars($panelName,ENT_QUOTES);
     sendmessage($from_id, "✅ اینباند پنل <code>{$panelName}</code> ذخیره شد: <b>{$proto}</b>", $keyboardadmin, 'HTML');
     step('home', $from_id);
 
@@ -3527,8 +3536,17 @@ $cfgBody2 = preg_replace(
     }
     $count_invoice = select("invoice", "*", "name_product", $info_product['name_product'], "count");
     $infoproduct = sprintf($textbotlang['Admin']['adminphp']['msg_user_price_volume'], $info_product['name_product'], htmlspecialchars((string) ($info_product['code_product'] ?? ''), ENT_QUOTES, 'UTF-8'), $info_product['price_product'], $info_product['Volume_constraint'], $info_product['Location'], $info_product['Service_time'], $info_product['agent'], $info_product['data_limit_reset'], $info_product['note'], $info_product['category'], $count_invoice);
+    $infoproduct.="\nوضعیت فروش: ".($info_product['vb_enabled']?'فعال':'غیرفعال');
+    if(!empty($info_product['nv_imported']))$infoproduct.="\nعمدهٔ ویرانت: ".($info_product['nv_wholesale']===null?'نامشخص':number_format((int)$info_product['nv_wholesale']).' تومان');
     sendmessage($from_id, $infoproduct, $change_product, 'HTML');
     step('product_edit_flow', $from_id);
+} elseif ($user['step']==='product_edit_flow' && $adminrulecheck['rule']==='administrator' && in_array($text,['فعال‌سازی محصول','غیرفعال‌سازی محصول'],true)){
+    $enabled=$text==='فعال‌سازی محصول'?1:0;
+    $panel=select("marzban_panel","*","code_panel",$user['Processing_value_one'],"select");
+    if(!$panel)return;
+    $st=$pdo->prepare("UPDATE product SET vb_enabled=? WHERE id=? AND agent=? AND (Location=? OR Location='/all') AND vb_enabled<>? AND (?=0 OR nv_imported=0 OR price_product+0>0)");
+    $st->execute([$enabled,$user['Processing_value'],$user['Processing_value_tow'],$panel['name_panel'],$enabled,$enabled]);
+    sendmessage($from_id,$st->rowCount()?($enabled?'محصول فعال شد.':'محصول غیرفعال شد.'):'وضعیت تغییر نکرد. انتخاب محصول، وضعیت قبلی و قیمت فروش را بررسی کنید.',$change_product,'HTML');
 } elseif ($text == $textbotlang['keyboard']['price'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_price'], $backadmin, 'HTML');
     step('change_price', $from_id);
@@ -4484,12 +4502,31 @@ $cfgBody2 = preg_replace(
         return;
     }
     $typepanel = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
+    $name=trim((string)$text);
+    if(!$typepanel || ($adminrulecheck['rule']??'')!=='administrator' ||
+       !preg_match('/^[\pL\pN\x{200C} _().-]{1,100}$/uD',$name)){
+        sendmessage($from_id,'نام یا پنل معتبر نیست.',$backadmin,'HTML');
+        return;
+    }
+    try{
+        $pdo->beginTransaction();
+        $oldName=$typepanel['name_panel'];
+        $check=$pdo->prepare('SELECT id FROM marzban_panel WHERE name_panel=? AND id<>?');
+        $check->execute([$name,$typepanel['id']]);
+        if($check->fetchColumn())throw new RuntimeException();
+        $rename=$pdo->prepare('UPDATE marzban_panel SET name_panel=? WHERE id=? AND name_panel=?');
+        $rename->execute([$name,$typepanel['id'],$oldName]);
+        if($rename->rowCount()!==1)throw new RuntimeException();
+        $pdo->prepare('UPDATE invoice SET Service_location=? WHERE Service_location=?')->execute([$name,$oldName]);
+        $pdo->prepare('UPDATE product SET Location=? WHERE Location=?')->execute([$name,$oldName]);
+        $pdo->prepare('UPDATE user SET Processing_value=? WHERE id=?')->execute([$name,$from_id]);
+        $pdo->commit();
+    }catch(Throwable $e){
+        if($pdo->inTransaction())$pdo->rollBack();
+        sendmessage($from_id,'نام تغییر نکرد. تکراری نبودن نام و انتخاب پنل را بررسی کنید.',$backadmin,'HTML');
+        return;
+    }
     outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedNamePanel']);
-    update("user", "Processing_value", $text, "id", $from_id);
-    update("marzban_panel", "name_panel", $text, "name_panel", $user['Processing_value']);
-    update("invoice", "Service_location", $text, "Service_location", $user['Processing_value']);
-    update("product", "Location", $text, "Location", $user['Processing_value']);
-    update("user", "Processing_value", $text, "id", $from_id);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['editPanelUrl'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $panelPrompt($user['Processing_value'], 'url_panel', $textbotlang['Admin']['managepanel']['getUrlNew']), $backadmin, 'HTML');
@@ -4511,9 +4548,15 @@ $cfgBody2 = preg_replace(
         sendmessage($from_id, 'مشخصات NexGuard را فقط در پنل وب تغییر دهید.', $keyboardadmin, 'HTML');
         return;
     }
-    outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedUrlPanel']);
     update("marzban_panel", "url_panel", $text, "name_panel", $user['Processing_value']);
     update("marzban_panel", "datelogin", null, "name_panel", $user['Processing_value']);
+    $verify=$pdo->prepare("SELECT url_panel FROM marzban_panel WHERE id=?");
+    $verify->execute([$typepanel['id']]);
+    if($verify->fetchColumn()!==$text){
+        sendmessage($from_id,'ذخیرهٔ اطلاعات تأیید نشد. پنل را مجدداً انتخاب کنید.',$backadmin,'HTML');
+        return;
+    }
+    outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedUrlPanel']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['changeUserGroup'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $panelPrompt($user['Processing_value'], 'agent', $textbotlang['Admin']['adminphp']['err_send_panel_user_2']), $backadmin, 'HTML');
@@ -4656,9 +4699,15 @@ $cfgBody2 = preg_replace(
         sendmessage($from_id, 'مشخصات NexGuard را فقط در پنل وب تغییر دهید.', $keyboardadmin, 'HTML');
         return;
     }
-    outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedPasswordPanel']);
     update("marzban_panel", "password_panel", $text, "name_panel", $user['Processing_value']);
     update("marzban_panel", "datelogin", null, "name_panel", $user['Processing_value']);
+    $verify=$pdo->prepare("SELECT password_panel FROM marzban_panel WHERE id=?");
+    $verify->execute([$typepanel['id']]);
+    if($verify->fetchColumn()!==$text){
+        sendmessage($from_id,'ذخیرهٔ اطلاعات تأیید نشد. پنل را مجدداً انتخاب کنید.',$backadmin,'HTML');
+        return;
+    }
+    outtypepanel($typepanel['type'], $textbotlang['Admin']['managepanel']['changedPasswordPanel']);
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['deletePanel'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_confirm'], $backadmin, 'HTML');
@@ -9346,6 +9395,12 @@ if ($datain == "settimecornremove" && $adminrulecheck['rule'] == "administrator"
         step("home", $from_id);
     }
 } elseif ($text == $textbotlang['keyboard']['setProtocolInbound'] || $text == $textbotlang['Admin']['adminphp']['btn_set_group_name'] || $text == $textbotlang['Admin']['adminphp']['btn_set_2']) {
+    $selectedPanel=select("marzban_panel","*","name_panel",$user['Processing_value'],"select");
+    if(($selectedPanel['type']??'')==='eylan' && $adminrulecheck['rule']==='administrator'){
+        step('set_eylan_protocol',$from_id);
+        sendmessage($from_id,'پروتکل فعلی: '.htmlspecialchars((string)$selectedPanel['inboundid'],ENT_QUOTES).' · پروتکل جدید را وارد کنید: openvpn، wireguard، l2tp، cisco یا multi',$backadmin,'HTML');
+        return;
+    }
     if ($text == $textbotlang['Admin']['adminphp']['btn_set_group_name']) {
         $textsetprotocol = $textbotlang['Admin']['adminphp']['ask_send_group_name'];
     } elseif ($text == $textbotlang['Admin']['adminphp']['btn_set_2']) {

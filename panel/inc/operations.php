@@ -12,6 +12,11 @@ function ve($s) {return htmlspecialchars((string)$s, ENT_QUOTES|ENT_SUBSTITUTE, 
 function vp_input($name) {return is_string($_POST[$name] ?? null) ? trim($_POST[$name]) : '';}
 function vp_csrf() {echo '<input type="hidden" name="_csrf" value="'.ve(csrf_token()).'">';}
 function vp_done($message, $type='success') {
+    if(($_SERVER['HTTP_X_VB_CHECK']??'')==='1' && (vp_input('action')==='probe'||vp_input('cmd')==='check')){
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok'=>$type==='success','message'=>$message],JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     flash($type, $message);
     header('Location: '.basename($_SERVER['SCRIPT_NAME']),true,303);
     exit;
