@@ -7,6 +7,8 @@ $search = trim($_GET['q'] ?? '');
 
 $status = $_GET['status'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
+require_once __DIR__.'/inc/table_sort.php';
+$tableOrder=vb_table_order(['CAST(time_sell AS DECIMAL(30,4))', 'CAST(id_user AS DECIMAL(30,4))', '`name_product`', 'CAST(price_product AS DECIMAL(30,4))', 'CAST(time_sell AS DECIMAL(30,4))', '`Status`'],'time_sell DESC','id_invoice');
 $perPage = 30;
 $offset = ($page - 1) * $perPage;
 
@@ -25,7 +27,7 @@ $whereSQL = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
 try {
   $total = db_count($pdo, "SELECT COUNT(*) FROM invoice $whereSQL", $params);
-  $invoices = db_fetchAll($pdo, "SELECT * FROM invoice $whereSQL ORDER BY time_sell DESC LIMIT $perPage OFFSET $offset", $params);
+  $invoices = db_fetchAll($pdo, "SELECT * FROM invoice $whereSQL ORDER BY $tableOrder LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
   $total = 0;
   $invoices = [];
@@ -74,7 +76,7 @@ include __DIR__ . '/inc/layout_head.php';
   </div>
 
   <div class="tbl-wrap">
-    <table class="tbl-md">
+    <table data-paged class="tbl-md">
       <thead>
         <tr>
           <th>#</th>
@@ -123,7 +125,7 @@ include __DIR__ . '/inc/layout_head.php';
   <div class="tbl-foot">
     <span><?= number_format($total) ?> <?= $textbotlang['panel']['invoiceColService'] ?> <?= $page ?> <?= $textbotlang['panel']['invoiceColPanel'] ?> <?= $totalPages ?></span>
     <div class="pager">
-      <?php $qs = fn($p) => '?q=' . urlencode($search) . '&status=' . urlencode($status) . '&page=' . $p; ?>
+      <?php $qs = fn($p) => '?q=' . urlencode($search) . '&status=' . urlencode($status) . '&page=' . $p . vb_sort_suffix(); ?>
       <a class="<?= $page <= 1 ? 'dis' : '' ?>" href="<?= $qs(max(1, $page - 1)) ?>">‹</a>
       <?php for ($p = max(1, $page - 2); $p <= min($totalPages, $page + 2); $p++): ?>
         <a class="<?= $p === $page ? 'cur' : '' ?>" href="<?= $qs($p) ?>"><?= $p ?></a>

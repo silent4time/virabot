@@ -61,7 +61,7 @@ vp_head('مدیران و فروش','team','نقش‌ها از جدول مشتر�
 <button name="cmd" value="invite" class="btn btn-primary">افزودن</button></form></details>
 <?php else: ?>مدیریت دسترسی‌ها فقط برای مالک ربات فعال است.<?php endif; ?>
 <?php foreach(db_fetchAll($pdo,'SELECT id_admin,username,rule FROM admin') as $a): ?>
-<form method="post" onsubmit="return confirm('سطح دسترسی این مدیر تغییر کند؟')"><?php vp_csrf(); ?>
+<form data-list-item data-sort-labels="شناسه|نام|نقش" data-k0="<?= htmlspecialchars((string)($a['id_admin']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($a['username']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($a['rule']??''),ENT_QUOTES) ?>" method="post" onsubmit="return confirm('سطح دسترسی این مدیر تغییر کند؟')"><?php vp_csrf(); ?>
 <input type="hidden" name="id" value="<?= ve($a['id_admin']) ?>">
 <label><?= ve($a['username'].' · '.$a['id_admin']) ?>
 <select name="role"><?php foreach($roles as $k=>$v): ?><option value="<?= $k ?>" <?= $k===$a['rule']?'selected':'' ?>><?= $v ?></option><?php endforeach; ?></select></label>

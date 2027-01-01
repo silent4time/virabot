@@ -32,7 +32,9 @@ foreach(['from'=>'>=','to'=>'<='] as $key=>$op){
         $params[]=$ts;
     }
 }
-$rows=db_fetchAll($pdo,'SELECT * FROM vb_panel_log'.($clauses?' WHERE '.implode(' AND ',$clauses):'').' ORDER BY id DESC LIMIT 51 OFFSET '.(($page-1)*50),$params);
+require_once __DIR__.'/inc/table_sort.php';
+$tableOrder=vb_table_order(['`created`', '`actor`', '`event`', '`reference`'],'id DESC','id');
+$rows=db_fetchAll($pdo,'SELECT * FROM vb_panel_log'.($clauses?' WHERE '.implode(' AND ',$clauses):'').' ORDER BY '.$tableOrder.' LIMIT 51 OFFSET '.(($page-1)*50),$params);
 vp_head('مرکز اعلان‌ها و تاریخچه','events','فعالیت‌ها و خطاهای ثبت‌شده از زمان فعال شدن گزارش‌گیری');
 ?>
 <section class="card"><div class="bar">
@@ -47,7 +49,7 @@ vp_head('مرکز اعلان‌ها و تاریخچه','events','فعالیت‌
 <label>از تاریخ<input type="text" dir="ltr" placeholder="1405/10/11" maxlength="10" name="from" value="<?= ve($_GET['from']??'') ?>"></label>
 <label>تا تاریخ<input type="text" dir="ltr" placeholder="1405/10/11" maxlength="10" name="to" value="<?= ve($_GET['to']??'') ?>"></label>
 <button class="btn btn-primary">اعمال فیلتر</button></form>
-<div class="ops-table" tabindex="0"><table><thead><tr><th>زمان تهران</th><th>مدیر</th><th>رویداد</th><th>مرجع</th></tr></thead>
+<div class="ops-table" tabindex="0"><table data-paged><thead><tr><th>زمان تهران</th><th>مدیر</th><th>رویداد</th><th>مرجع</th></tr></thead>
 <tbody><?php foreach(array_slice($rows,0,50) as $r): ?>
 <tr><td><?= $r['id']>$seen?'● ':'' ?><?= vb_jalali_display($r['created'],'Y/m/d H:i','Asia/Tehran') ?></td><td><?= ve($r['actor']) ?></td><td><?= ve($r['event']) ?></td><td><?= ve($r['reference']) ?></td></tr>
 <?php endforeach ?></tbody></table></div>

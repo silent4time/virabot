@@ -107,6 +107,18 @@ button.field-help{display:inline-grid;place-items:center;box-sizing:border-box;w
 #field-guide{position:fixed;inset:auto;margin:0;z-index:10000;width:min(17rem,100vw - 20px);max-height:calc(50vh - 24px);overflow:auto;box-sizing:border-box;padding:10px 12px;border-radius:10px;color:var(--text);background:var(--sf2);border:1px solid var(--bd);box-shadow:0 4px 20px #0004;text-align:start;font:inherit;font-size:12px;line-height:1.75;overflow-wrap:anywhere}
 #field-guide strong{font-size:13px;color:var(--ac)}
 #field-guide p{margin:3px 0 0;font:inherit}
+button.column-sort{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;background:none;border:none;color:inherit;font:inherit;padding:5px 0}
+.column-sort::after{content:'↕';opacity:.65}
+[aria-sort=ascending] .column-sort::after{content:'↑'}
+[aria-sort=descending] .column-sort::after{content:'↓'}
+[aria-sort] .column-sort,.column-sort:hover{color:var(--ac)}
+#product-bulk{display:flex;align-items:end;flex-wrap:wrap;gap:12px;padding:16px;border-block:1px solid var(--bd)}
+#product-bulk label{display:grid;gap:8px;min-width:0;max-width:100%}
+#product-bulk [hidden]{display:none}
+#product-bulk output{align-self:center}
+#product-bulk button:disabled{opacity:.55;cursor:not-allowed}
+#prodTbl input[type=checkbox]{width:17px;height:17px;accent-color:var(--ac);cursor:pointer;vertical-align:middle}
+@media(max-width:600px){#product-bulk>*{flex:1 1 100%}}
 </style>
 </head>
 

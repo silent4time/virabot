@@ -7,6 +7,8 @@ $search = trim($_GET['q'] ?? '');
 $status = $_GET['status'] ?? '';
 $role = $_GET['role'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
+require_once __DIR__.'/inc/table_sort.php';
+$tableOrder=vb_table_order(['CAST(register AS DECIMAL(30,4))', 'CAST(id AS DECIMAL(30,4))', '`username`', '`namecustom`', '`number`', 'CAST(Balance AS DECIMAL(30,4))', 'CAST(score AS DECIMAL(30,4))', 'CAST(register AS DECIMAL(30,4))', '`agent`'],'register DESC','id');
 $perPage = 25;
 $offset = ($page - 1) * $perPage;
 
@@ -32,7 +34,7 @@ $whereSQL = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
 try {
     $total = db_count($pdo, "SELECT COUNT(*) FROM user $whereSQL", $params);
-    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY register DESC LIMIT $perPage OFFSET $offset", $params);
+    $users = db_fetchAll($pdo, "SELECT * FROM user $whereSQL ORDER BY $tableOrder LIMIT $perPage OFFSET $offset", $params);
 } catch (Exception $e) {
     $total = 0;
     $users = [];
@@ -105,7 +107,7 @@ include __DIR__ . '/inc/layout_head.php';
     </div>
 
     <div class="tbl-wrap">
-        <table class="tbl-xl">
+        <table data-paged class="tbl-xl">
             <thead>
                 <tr>
                     <th style="width:36px">#</th>
@@ -213,7 +215,7 @@ include __DIR__ . '/inc/layout_head.php';
             $qs = fn($p) => '?q=' . urlencode($search)
                 . '&status=' . urlencode($status)
                 . '&role=' . urlencode($role)
-                . '&page=' . $p;
+                . '&page=' . $p . vb_sort_suffix();
             ?>
             <a class="<?= $page <= 1 ? 'dis' : '' ?>" href="<?= $qs(max(1, $page - 1)) ?>">‹</a>
             <?php for ($p = max(1, $page - 2); $p <= min($totalPages, $page + 2); $p++): ?>

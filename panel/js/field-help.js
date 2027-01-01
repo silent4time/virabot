@@ -85,6 +85,7 @@
     if(anchor&&e.target.matches('details'))positionGuide();
   },true);
   document.querySelectorAll('main input:not([type=hidden],[type=submit],[type=button]),main select,main textarea,.modal .field :is(input:not([type=hidden]),textarea,select)').forEach(field=>{
+    if(field.matches('[data-list-sort],.product-select,#select-products')||field.closest('#product-bulk'))return;
     const label=field.labels?.[0]||field.closest('.field')?.querySelector('label');
     const search=field.closest('.search-box');
     if(!label&&!search&&!field.name)return;

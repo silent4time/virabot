@@ -34,7 +34,7 @@ vp_head('مدیریت تخفیف‌ها','discounts','ایجاد و پایان �
 <label><?= $label ?><input type="number" required name="<?= $k ?>" min="1" max="<?= $max ?>"></label><?php endforeach; ?>
 <button name="cmd" value="discount" class="btn btn-primary">ایجاد</button></form>
 <?php foreach(db_fetchAll($pdo,'SELECT codeDiscount,price,limitDiscount,usedDiscount,time FROM DiscountSell ORDER BY id DESC LIMIT 100') as $d): ?>
-<form method="post" onsubmit="return confirm('این کد منقضی شود؟')"><?php vp_csrf(); ?>
+<form data-list-item data-sort-labels="کد|درصد|استفاده|اعتبار" data-k0="<?= htmlspecialchars((string)($d['codeDiscount']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($d['price']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($d['usedDiscount']??''),ENT_QUOTES) ?>" data-k3="<?= htmlspecialchars((string)($d['time']??''),ENT_QUOTES) ?>" method="post" onsubmit="return confirm('این کد منقضی شود؟')"><?php vp_csrf(); ?>
 <input type="hidden" name="id" value="<?= ve($d['codeDiscount']) ?>">
 <?= ve($d['codeDiscount'].' · '.$d['price'].'٪ · '.$d['usedDiscount'].' از '.$d['limitDiscount']) ?>
 <?php if($d['time'] && (int)$d['time']<=time()): ?>منقضی<?php else: ?><button name="cmd" value="expire" class="btn btn-ghost">پایان اعتبار</button><?php endif; ?></form>

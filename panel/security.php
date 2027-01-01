@@ -70,7 +70,7 @@ $setup=!$enabled && ($_SESSION['setup']['expires']??0)>time();
 <a href="settings.php?tab=security">تغییر رمز ورود</a></form></div></section>
 <section class="card" style="margin-bottom:16px"><div class="card-body"><h3>نشست‌های فعال · آخرین فعالیت</h3>
 <?php foreach(db_fetchAll($pdo,'SELECT * FROM vb_sessions WHERE owner=? AND seen>? ORDER BY seen DESC',[$id,time()-2592000]) as $r): ?>
-<form method="post" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
+<form data-list-item data-sort-labels="دستگاه|آخرین فعالیت" data-k0="<?= htmlspecialchars((string)($r['client']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($r['seen']??''),ENT_QUOTES) ?>" method="post" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
 <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
 <bdi><?= sec_html($r['client']) ?></bdi><bdi><?= safe_date($r['seen'],'Y/m/d H:i') ?></bdi>
 <?php if($r['sid']===v6_token()): ?>این دستگاه<?php else: ?>
