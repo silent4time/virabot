@@ -85,9 +85,9 @@ vp_head('مدیران و فروش','team','نقش‌ها از جدول مشتر�
 <label>سقف اعتبار نماینده پیشرفته (تومان)<input name="credit" type="number" min="0" placeholder="خالی = بدون تغییر"></label>
 <button class="btn btn-primary" name="cmd" value="agent">ثبت گروه</button>
 <a href="product.php">محصولات و قیمت گروه‌ها</a><a href="users.php?status=block">کاربران مسدود</a></form>
-<table><tr><th>شناسه</th><th>نام</th><th>گروه</th></tr>
+<div class="ops-table" tabindex="0" role="region" aria-label="جدول با پیمایش افقی"><table><tr><th>شناسه</th><th>نام</th><th>گروه</th></tr>
 <?php foreach(db_fetchAll($pdo,"SELECT id,username,agent FROM user WHERE agent IN ('n','n2') ORDER BY id LIMIT 100") as $u): ?>
-<tr><td><?= ve($u['id']) ?></td><td><?= ve($u['username']) ?></td><td><?= ve(user_role_label($u['agent'])) ?></td></tr><?php endforeach; ?></table></div>
+<tr><td><?= ve($u['id']) ?></td><td><?= ve($u['username']) ?></td><td><?= ve(user_role_label($u['agent'])) ?></td></tr><?php endforeach; ?></table></div></div>
 <div class="card"><h3>دسته‌بندی محصولات</h3><div class="bar">
 <?php foreach(db_fetchAll($pdo,'SELECT remark FROM category ORDER BY remark') as $c): ?><span><?= ve($c['remark']) ?></span><?php endforeach; ?></div>
 <form method="post"><?php vp_csrf(); ?><label>دستهٔ جدید<input name="id" required></label><button class="btn btn-primary" name="cmd" value="category">افزودن</button></form></div>

@@ -61,8 +61,8 @@ document.getElementById('margin').addEventListener('input',function(){
 </script></details>
 <?php endif; ?>
 <details class="card"><summary>پرداخت‌های نمایندگان فعلی · کل دوره</summary>
-<table><tr><th>شناسه</th><th>گروه</th><th>تعداد پرداخت</th><th>مجموع تومان</th></tr>
-<?php foreach($sellers as $seller): ?><tr><td><?= ve($seller['id']) ?></td><td><?= ve(user_role_label($seller['agent'])) ?></td><td><?= (int)$seller['orders'] ?></td><td><?= number_format($seller['total']) ?></td></tr><?php endforeach; ?></table>
+<div class="ops-table" tabindex="0" role="region" aria-label="جدول با پیمایش افقی"><table><tr><th>شناسه</th><th>گروه</th><th>تعداد پرداخت</th><th>مجموع تومان</th></tr>
+<?php foreach($sellers as $seller): ?><tr><td><?= ve($seller['id']) ?></td><td><?= ve(user_role_label($seller['agent'])) ?></td><td><?= (int)$seller['orders'] ?></td><td><?= number_format($seller['total']) ?></td></tr><?php endforeach; ?></table></div>
 <?php if(!$sellers)echo '<p>پرداختی ثبت نشده است.</p>'; ?></details>
 <div class="card"><form method="get">
 <label>بازه<select name="period"><option value="day">روزانه</option><option value="month" <?= $monthly?'selected':'' ?>>ماهانه</option></select></label>
@@ -71,10 +71,10 @@ document.getElementById('margin').addEventListener('input',function(){
 <button class="btn btn-primary">نمایش</button></form>
 <div class="bar">خروجی کامل <?= class_exists('ZipArchive')?'اکسل':'CSV' ?>
 <?php foreach($exports as $k=>$entry): ?><a class="btn btn-ghost" href="?export=<?= $k ?>"><?= $entry[0] ?></a><?php endforeach; ?></div></div>
-<div class="card"><table><thead><tr><th>تاریخ</th><th>روش</th><th>کل</th><th>پرداخت‌شده</th><th>منتظر</th><th>رد</th><th>مبلغ پرداخت‌شده (تومان)</th></tr></thead>
+<div class="card"><div class="ops-table" tabindex="0" role="region" aria-label="جدول با پیمایش افقی"><table><thead><tr><th>تاریخ</th><th>روش</th><th>کل</th><th>پرداخت‌شده</th><th>منتظر</th><th>رد</th><th>مبلغ پرداخت‌شده (تومان)</th></tr></thead>
 <tbody><?php foreach(array_slice($rows,0,50) as $r): ?><tr>
 <td dir="ltr"><?= ve($r['bucket']) ?></td><td><?= ve($r['Payment_Method']) ?></td>
-<?php foreach(['total','paid','waiting','rejected','amount'] as $key): ?><td><?= number_format((float)$r[$key]) ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table>
+<?php foreach(['total','paid','waiting','rejected','amount'] as $key): ?><td><?= number_format((float)$r[$key]) ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div>
 <?php if(!$rows) echo '<p>تراکنشی ثبت نشده است.</p>'; ?>
 <div class="bar"><?php foreach([-1=>'قبلی',1=>'بعدی'] as $i=>$label) if(($i<0 && $page>1)||($i>0 && count($rows)>50)): ?>
 <a href="?<?= ve(http_build_query(['p'=>$page+$i,'period'=>$monthly?'month':'day','method'=>$filter])) ?>"><?= $label ?></a>

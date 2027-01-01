@@ -80,7 +80,7 @@ vp_head('عملیات و اعلان‌ها','health','گزارش فعالیت م
 <?php endif; ?>
 <section class="card"><h3>آخرین فعالیت‌ها و خطاها</h3>
 <label>جست‌وجو در ۱۰۰ رویداد اخیر<input type="search" oninput="for(const row of document.querySelectorAll('#events tr'))row.hidden=!row.textContent.toLowerCase().includes(this.value.toLowerCase())"></label>
-<table><tr><th>تاریخ تهران</th><th>مدیر</th><th>رویداد</th><th>مرجع</th></tr>
+<div class="ops-table" tabindex="0" role="region" aria-label="جدول با پیمایش افقی"><table><tr><th>تاریخ تهران</th><th>مدیر</th><th>رویداد</th><th>مرجع</th></tr>
 <tbody id="events"><?php foreach(db_fetchAll($pdo,'SELECT * FROM vb_panel_log ORDER BY id DESC LIMIT 100') as $entry): ?>
 <tr><td dir="ltr"><?= vb_dep_fmt_time((int)$entry['created']) ?></td><td><?= ve($entry['actor']) ?></td><td><?= ve($entry['event']) ?></td><td><?= ve($entry['reference']) ?></td></tr>
-<?php endforeach; ?></tbody></table></section><?php vp_end();
+<?php endforeach; ?></tbody></table></div></section><?php vp_end();
