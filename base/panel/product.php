@@ -2,6 +2,20 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
+$categories=db_fetchAll($pdo,'SELECT id,remark,vb_enabled FROM category ORDER BY vb_position,remark');
+$categoryNames=array_column($categories,'remark','id');
+if($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['add','edit'],true)){
+  csrf_check_post();
+  $category=$_POST['cetegory_product']??null;
+  if($category!=='' && !in_array($category,$categoryNames,true)){
+    $existing=$_POST['action']==='edit'?db_fetch($pdo,'SELECT category FROM product WHERE id=?',[(int)($_POST['edit_id']??0)]):null;
+    if(!is_string($category)||!$existing||$category!==$existing['category']){
+      flash('error','دستهٔ محصول معتبر نیست. دوباره انتخاب کنید.');
+      header('Location: product.php');
+      exit;
+    }
+  }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add') {
   csrf_check_post();
@@ -21,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add')
     db_query(
       $pdo,
       "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0')",
-      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $_POST['cetegory_product'] ?? '']
+      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category]
     );
     flash('success', $textbotlang['panel']['productAddedPrefix'] . $name . $textbotlang['panel']['productAddedSuffix']);
   } catch (Exception $e) {
@@ -40,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
       db_query(
         $pdo,
         "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=? WHERE id=?",
-        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $_POST['cetegory_product'] ?? '', $pid]
+        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, $pid]
       );
       flash('success', $textbotlang['panel']['productEdited']);
     } catch (Exception $e) {
@@ -64,7 +78,10 @@ try {
   $panels = db_fetchAll($pdo, "SELECT * FROM marzban_panel");
 } catch (Exception $e) {
 }
-$products = db_fetchAll($pdo, "SELECT * FROM product ORDER BY id");
+$filter=(int)($_GET['category']??0);
+$products=isset($categoryNames[$filter])
+  ? db_fetchAll($pdo,'SELECT * FROM product WHERE category=? ORDER BY id',[$categoryNames[$filter]])
+  : db_fetchAll($pdo,"SELECT * FROM product ".($filter===-1?"WHERE category IS NULL OR category='' OR NOT EXISTS (SELECT 1 FROM category c WHERE c.remark=product.category)":"")." ORDER BY id");
 $livePanelNames = array_map(function ($r) { return (string) $r['name_panel']; }, $panels);
 
 $pageTitle = $textbotlang['panel']['productsTitle'];
@@ -73,7 +90,12 @@ $activeNav = 'product';
 include __DIR__ . '/inc/layout_head.php';
 ?>
 
-<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px" class="fade-up">
+<form method="get" style="margin-bottom:1rem"><label>دسته‌بندی <select name="category" class="select">
+<option value="0">همهٔ دسته‌ها</option><option value="-1" <?= $filter===-1?'selected':'' ?>>بدون دسته یا قدیمی</option>
+<?php foreach($categoryNames as $cid=>$title): ?><option value="<?= (int)$cid ?>" <?= $cid==$filter?'selected':'' ?>><?= htmlspecialchars($title) ?></option><?php endforeach; ?>
+</select></label> <button class="btn btn-ghost">نمایش</button>
+<?php if($navOwner): ?><a class="btn btn-ghost" href="categories.php">مدیریت دسته‌بندی‌ها</a><?php endif; ?></form>
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:18px" class="fade-up">
   <div style="font-size:.85rem;color:var(--mute)"><?= count($products) ?> <?= $textbotlang['panel']['productsHeading'] ?></div>
   <button class="btn btn-primary" onclick="openModal('addModal')"><?= icon('plus', 14) ?> <?= $textbotlang['panel']['productAddProductBtn'] ?></button>
 </div>
@@ -181,8 +203,11 @@ include __DIR__ . '/inc/layout_head.php';
             <input type="number" name="time_product" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['productThirtyValue']) ?>" min="0">
           </div>
           <div class="field">
-            <label><?= $textbotlang['panel']['productFieldLocation'] ?></label>
-            <input type="text" name="cetegory_product" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['productTypeExample']) ?>">
+            <label>دسته‌بندی</label>
+            <select name="cetegory_product" class="select" >
+              <option value="">بدون دسته</option>
+              <?php foreach($categories as $cat): ?><option value="<?= htmlspecialchars($cat['remark'],ENT_QUOTES) ?>"><?= htmlspecialchars($cat['remark']).($cat['vb_enabled']?'':' (غیرفعال)') ?></option><?php endforeach; ?>
+            </select>
           </div>
           <div class="field">
             <label><?= $textbotlang['panel']['productFieldCategory'] ?></label>
@@ -245,8 +270,11 @@ include __DIR__ . '/inc/layout_head.php';
             <input type="number" name="time_product" id="edit_time" class="input" min="0">
           </div>
           <div class="field">
-            <label><?= $textbotlang['panel']['productDetailPrice'] ?></label>
-            <input type="text" name="cetegory_product" id="edit_cat" class="input">
+            <label>دسته‌بندی</label>
+            <select name="cetegory_product" class="select" id="edit_cat">
+              <option value="">بدون دسته</option>
+              <?php foreach($categories as $cat): ?><option value="<?= htmlspecialchars($cat['remark'],ENT_QUOTES) ?>"><?= htmlspecialchars($cat['remark']).($cat['vb_enabled']?'':' (غیرفعال)') ?></option><?php endforeach; ?>
+            </select>
           </div>
           <div class="field">
             <label><?= $textbotlang['panel']['productDetailType'] ?></label>
@@ -280,6 +308,7 @@ include __DIR__ . '/inc/layout_head.php';
   </div>
 </div>
 
-<script src="js/product.js"></script>
+<script src="js/product.js?v=602"></script>
+<?php if(isset($_GET['add'])): ?><script>window.addEventListener('DOMContentLoaded',()=>openModal('addModal'))</script><?php endif; ?>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

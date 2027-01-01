@@ -1574,7 +1574,7 @@ function KeyboardProduct($location, $query, $pricediscount, $datakeyboard, $stat
 function KeyboardCategory($location, $agent, $backuser = "backuser")
 {
     global $pdo, $textbotlang;
-    $stmt = $pdo->prepare("SELECT * FROM category");
+    $stmt = $pdo->prepare("SELECT * FROM category WHERE vb_enabled=1 ORDER BY vb_position,remark");
     $stmt->execute();
     $list_category = ['inline_keyboard' => [],];
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -1706,18 +1706,18 @@ function KeyboardCategoryGlobal($agent, $backuser = "backuser")
     global $pdo, $textbotlang;
     $list = ['inline_keyboard' => []];
     // دسته‌هایی که حداقل یک محصول برای این agent دارند
-    $stmt = $pdo->prepare("SELECT DISTINCT c.id, c.remark FROM category c
+    $stmt = $pdo->prepare("SELECT DISTINCT c.id, c.remark, c.vb_position FROM category c
         INNER JOIN product p ON p.category = c.remark
-        WHERE (p.agent = ? OR p.agent = 'all')
+        WHERE c.vb_enabled=1 AND (p.agent = ? OR p.agent = 'all')
           AND (p.one_buy_status IS NULL OR p.one_buy_status = '0' OR p.one_buy_status = 0)
-        ORDER BY c.remark ASC");
+        ORDER BY c.vb_position,c.remark ASC");
     $stmt->execute([$agent]);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     // Virabot 5.6.0: «📦 سایر» for products without a usable category
     $vbOther = function_exists('virabot_other_enabled') && virabot_other_enabled() && count(virabot_other_panels($agent)) > 0;
     if (!$rows && !$vbOther) {
         // fallback: همه دسته‌ها
-        $rows = $pdo->query("SELECT id, remark FROM category ORDER BY remark ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $pdo->query("SELECT id, remark FROM category WHERE vb_enabled=1 ORDER BY vb_position,remark ASC")->fetchAll(PDO::FETCH_ASSOC);
     }
     foreach ($rows as $row) {
         if ($row['remark'] === '' || $row['remark'] === null) continue;

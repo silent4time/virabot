@@ -124,9 +124,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
     if ($cmd!=='save') vp_done('عملیات نامعتبر است.','error');
     $name=vp_input('name');
-    $limit=vp_input('capacity');
+    $limit=isset($_POST['unlimited'])?'unlimited':vp_input('capacity');
+    $keepLimit=$old && $limit==='';
+    if($keepLimit) $limit=$old['limit_panel'];
     if ((!$old || $old['name_panel']!==$name) && !preg_match('/^[\pL\pN\x{200C} _().-]{1,100}$/uD',$name)) vp_done('نام پنل معتبر نیست.','error');
-    if (!preg_match('/^\d{1,8}$/D',$limit)) vp_done('ظرفیت معتبر نیست.','error');
+    if (!$keepLimit && $limit!=='unlimited' && !preg_match('/^\d{1,8}$/D',$limit)) vp_done('ظرفیت معتبر نیست.','error');
     if(db_count($pdo,'SELECT COUNT(*) FROM marzban_panel WHERE name_panel=? AND id<>?',[$name,$id]))vp_done('نام تکراری است.','error');
     $values=['name_panel'=>$name,'limit_panel'=>$limit,'status'=>$old && isset($_POST['active'])?'active':'disable'];
     if (!$old) {
@@ -198,7 +200,8 @@ vp_head('پنل‌های شبکه','network','');
 <?php foreach($types as $key=>[$label,$mode]): ?><option data-mode="<?= $mode ?>" value="<?= $key ?>"><?= ve($label) ?></option><?php endforeach; ?>
 </select></label>
 <label data-field="common">نام پنل<input name="name" maxlength="100" required></label>
-<label data-field="common">ظرفیت<input type="number" name="capacity" min="0" max="99999999" value="0" required></label>
+<label data-field="common">ظرفیت<input type="number" name="capacity" min="0" max="99999999" value="0"></label>
+<label data-field="common">نامحدود<input type="checkbox" name="unlimited"></label>
 <label data-field="url"><span>نشانی HTTPS</span><input dir="ltr" name="url" required></label>
 <label data-field="login">نام کاربری<input dir="ltr" name="login" required></label>
 <label data-field="password"><span>رمز</span><input dir="ltr" type="password" name="password" autocomplete="new-password" required></label>
@@ -218,7 +221,8 @@ $kind=vp_panel_kind($p); ?>
 <span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></summary>
 <form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
 <label>نام فعلی<input name="name" required value="<?= ve($p['name_panel']) ?>"></label>
-<label>ظرفیت<input name="capacity" required type="number" min="0" value="<?= ve($p['limit_panel']) ?>"></label>
+<label>ظرفیت<input name="capacity" type="number" min="0" max="99999999" placeholder="بدون تغییر" value="<?= is_numeric($p['limit_panel'])?ve($p['limit_panel']):'' ?>"></label>
+<label>نامحدود<input type="checkbox" name="unlimited" <?= $p['limit_panel']==='unlimited'?'checked':'' ?>></label>
 <?php if($kind==='nexguard' && $p['status']!=='active'): ?><p>پیش از فروش، گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p><?php endif; ?>
 <label>فعال<input name="active" type="checkbox" <?= ($p['status']??'')==='active'?'checked':'' ?>></label>
 <button class="btn btn-primary" name="action" value="save">ذخیره</button></form>
@@ -299,5 +303,17 @@ function fieldsForPanel(){
 }
 createForm.elements.kind.addEventListener('change',()=>{createForm.elements.url.value='';createForm.elements.password.value='';fieldsForPanel()});
 fieldsForPanel();
+document.querySelectorAll('input[name=unlimited]').forEach(box=>{
+ const field=box.form.elements.capacity;
+ const sync=()=>{
+   field.disabled=box.disabled||box.checked;
+   field.placeholder=box.checked?'نامحدود':box.form===createForm?'عدد وارد کنید':'بدون تغییر';
+   if(box.checked){field.dataset.previous=field.value;field.value=''}
+   else if(field.dataset.previous!==undefined){field.value=field.dataset.previous;delete field.dataset.previous}
+ };
+ box.addEventListener('change',sync);
+ if(box.form===createForm)createForm.elements.kind.addEventListener('change',()=>{field.disabled=box.disabled||box.checked});
+ sync();
+});
 </script>
 <?php vp_end();

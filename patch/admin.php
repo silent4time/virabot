@@ -11322,6 +11322,14 @@ if ($datain == "settimecornday" && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_select_delete'], KeyboardCategoryadmin(), 'HTML');
     step("removecategory", $from_id);
 } elseif ($user['step'] == "removecategory") {
+    $checkCategory = $pdo->prepare("SELECT 1 FROM product WHERE category=? LIMIT 1");
+    $checkCategory->execute([$text]);
+    if ($checkCategory->fetchColumn()) {
+        sendmessage($from_id, 'ابتدا محصولات این دسته را منتقل کنید.', $shopkeyboard, 'HTML');
+        step("home", $from_id);
+        return;
+    }
+    $pdo->prepare("UPDATE marzban_panel SET default_category=NULL WHERE default_category=?")->execute([$text]);
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ok_success_delete_6'], $shopkeyboard, 'HTML');
     step("home", $from_id);
     $stmt = $pdo->prepare("DELETE FROM category WHERE remark = :remark ");
@@ -11392,6 +11400,7 @@ if ($datain == "settimecornday" && $adminrulecheck['rule'] == "administrator") {
     step("home", $from_id);
     update("category", "remark", $text, "remark", $userdata['category']);
     update("product", "category", $text, "category", $userdata['category']);
+    $pdo->prepare("UPDATE marzban_panel SET default_category=? WHERE default_category=?")->execute([$text,$userdata['category']]);
 } elseif ($datain == "zerobalance") {
     update("user", "pagenumber", "1", "id", $from_id);
     $page = 1;

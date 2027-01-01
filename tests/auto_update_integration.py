@@ -217,11 +217,35 @@ def main():
         """,field,value)
         db_assertions(args.app,f"SELECT JSON_UNQUOTE(JSON_EXTRACT({field},'$.n')) FROM marzban_panel WHERE name_panel='fixture-marzban'",value)
     db_assertions(args.app,"SELECT JSON_UNQUOTE(JSON_EXTRACT(priceextravolume,'$.f')) FROM marzban_panel WHERE name_panel='fixture-marzban'","4000")
+    def catalog_post(page, data):
+        php(args.app,"-r","""
+            function mv_secure_session() {}
+            $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
+            $_SERVER['REQUEST_METHOD']='POST';
+            $_SERVER['SCRIPT_NAME']='/panel/'.$argv[1].'.php';
+            $_SERVER['HTTP_HOST']='example.invalid';
+            require 'config.php';
+            $_POST=['_csrf'=>'fixture-csrf']+json_decode($argv[2],true);
+            if($argv[1]==='network')$_POST['id']=(string)$pdo->query("SELECT id FROM marzban_panel WHERE name_panel LIKE 'fixture-pasar%'")->fetchColumn();
+            if($argv[1]==='categories')$_POST['id']=(string)$pdo->query("SELECT id FROM category WHERE remark='fixture-test'")->fetchColumn();
+            chdir('panel');
+            require $argv[1].'.php';
+        """,page,json.dumps(data))
+    for suffix, fields, expected in [('one',{'unlimited':'on'},'unlimited'),('two',{'capacity':''},'unlimited'),('three',{'capacity':'0'},'0')]:
+        name='fixture-pasar-'+suffix
+        catalog_post('network',dict(action='save',name=name,**fields))
+        db_assertions(args.app,f"SELECT limit_panel FROM marzban_panel WHERE name_panel='{name}'",expected)
+    catalog_post('categories',dict(cmd='create',remark='fixture-test',position='5',enabled='on'))
+    db_assertions(args.app,"SELECT vb_position FROM category WHERE remark='fixture-test'",5)
+    catalog_post('categories',dict(cmd='save',remark='fixture-test',position='2'))
+    db_assertions(args.app,"SELECT vb_enabled FROM category WHERE remark='fixture-test'",0)
+    catalog_post('categories',dict(cmd='delete'))
+    db_assertions(args.app,"SELECT COUNT(*) FROM category WHERE remark='fixture-test'",0)
     assert (args.app/"panel/sw.js").is_file()
     assert json.loads((args.app/"panel/manifest.webmanifest").read_text())["display"]=="standalone"
     icon = php(args.app, "panel/favicon.php")
     assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
-    for page in ("users","index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
+    for page in ("users","index","categories","discounts","product", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
         html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
             $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','flash_success'=>'fixture'];
