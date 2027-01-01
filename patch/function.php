@@ -1505,7 +1505,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         if ($extra_volume['status'] == false) {
             $extra_volume['msg'] = json_encode($extra_volume['msg']);
             $textreports = sprintf($textbotlang['hardcoded']['extraVolumeErrorFn'], $marzban_list_get['name_panel'], $nameloc['username'], $extra_volume['msg']);
-            sendmessage($nameloc['id_user'], $textbotlang['extracted']['index_php']['extraVolumeServiceError'], null, 'HTML');
+            sendmessage($nameloc['id_user'], (!empty($extra_volume['review']) ? 'نتیجهٔ تغییر سرویس مشخص نیست. خرید را تکرار نکنید و با پشتیبانی تماس بگیرید.' : $textbotlang['extracted']['index_php']['extraVolumeServiceError']), null, 'HTML');
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -1580,7 +1580,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         if ($extra_time['status'] == false) {
             $extra_time['msg'] = json_encode($extra_time['msg']);
             $textreports = sprintf($textbotlang['hardcoded']['extraTimeErrorFn'], $marzban_list_get['name_panel'], $nameloc['username'], $extra_time['msg']);
-            sendmessage($from_id, $textbotlang['extracted']['index_php']['extraVolumeServiceError'], null, 'HTML');
+            sendmessage($from_id, (!empty($extra_time['review']) ? 'نتیجهٔ تغییر سرویس مشخص نیست. خرید را تکرار نکنید و با پشتیبانی تماس بگیرید.' : $textbotlang['extracted']['index_php']['extraVolumeServiceError']), null, 'HTML');
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
