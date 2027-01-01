@@ -2185,7 +2185,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if ($extra_volume['status'] == false) {
         $extra_volume['msg'] = json_encode($extra_volume['msg']);
         $textreports = sprintf($textbotlang['hardcoded']['extraVolumeError'], $marzban_list_get['name_panel'], $nameloc['username'], $extra_volume['msg']);
-        sendmessage($from_id, $textbotlang['extracted']['index_php']['extraVolumeServiceError'], null, 'HTML');
+        sendmessage($from_id, (!empty($extra_volume['review']) ? 'نتیجهٔ تغییر سرویس مشخص نیست. خرید را تکرار نکنید و با پشتیبانی تماس بگیرید.' : $textbotlang['extracted']['index_php']['extraVolumeServiceError']), null, 'HTML');
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [
                 'chat_id' => $setting['Channel_Report'],
@@ -2712,7 +2712,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     if ($extra_time['status'] == false) {
         $extra_time['msg'] = json_encode($extra_time['msg']);
         $textreports = sprintf($textbotlang['hardcoded']['extraTimeError'], $marzban_list_get['name_panel'], $nameloc['username'], $extra_time['msg']);
-        sendmessage($from_id, $textbotlang['extracted']['index_php']['extraVolumeServiceError'], null, 'HTML');
+        sendmessage($from_id, (!empty($extra_time['review']) ? 'نتیجهٔ تغییر سرویس مشخص نیست. خرید را تکرار نکنید و با پشتیبانی تماس بگیرید.' : $textbotlang['extracted']['index_php']['extraVolumeServiceError']), null, 'HTML');
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [
                 'chat_id' => $setting['Channel_Report'],
@@ -6801,7 +6801,7 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
     if ($extra_volume['status'] == false) {
         $extra_volume['msg'] = json_encode($extra_volume['msg']);
         $textreports = sprintf($textbotlang['hardcoded']['extraVolumeError2'], $user['Processing_value_one'], $user['Processing_value'], $extra_volume['msg']);
-        sendmessage($from_id, $textbotlang['extracted']['index_php']['extraVolumeServiceError'], null, 'HTML');
+        sendmessage($from_id, (!empty($extra_volume['review']) ? 'نتیجهٔ تغییر سرویس مشخص نیست. خرید را تکرار نکنید و با پشتیبانی تماس بگیرید.' : $textbotlang['extracted']['index_php']['extraVolumeServiceError']), null, 'HTML');
         if (strlen($setting['Channel_Report']) > 0) {
             telegram('sendmessage', [
                 'chat_id' => $setting['Channel_Report'],

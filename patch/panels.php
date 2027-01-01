@@ -88,6 +88,10 @@ class ManagePanel
                     'msg' => $ConnectToPanel['error']
                 );
             }
+            if (($Get_Data_Panel['username_panel'] ?? '') === '@nexguard:api'
+                && empty(self::nxUser($ConnectToPanel, $usernameC)['subscription_url'])) {
+                return ['status'=>'Unsuccessful','msg'=>'پاسخ حساب NexGuard معتبر نیست.'];
+            }
             $data_Output = json_decode($ConnectToPanel['body'], true);
             if (!empty($data_Output['detail']) && $data_Output['detail']) {
                 $Output['status'] = 'Unsuccessful';
@@ -102,10 +106,7 @@ class ManagePanel
                 }
                 if ($Get_Data_Panel['version_panel'] == "1") {
                     $out_put_link = outputlink($data_Output['subscription_url']);
-                    if (isBase64($out_put_link)) {
-                        $data_Output['links'] = base64_decode(string: outputlink($data_Output['subscription_url']));
-                    }
-                    $data_Output['links'] = explode("\n", $data_Output['links']);
+                    $data_Output['links'] = self::subscriptionLinks($out_put_link, $data_Output['links'] ?? []);
                 }
                 if ($invoice != false) {
                     $data_Output['subscription_url'] = "https://$domainhosts/sub/" . $invoice['id_invoice'];
@@ -604,6 +605,10 @@ class ManagePanel
                     'msg' => $UsernameData['status']
                 );
             } else {
+                if (($Get_Data_Panel['username_panel'] ?? '') === '@nexguard:api'
+                    && empty(self::nxUser($UsernameData, $username)['subscription_url'])) {
+                    return ['status'=>'Unsuccessful','msg'=>'پاسخ حساب NexGuard معتبر نیست.'];
+                }
                 $UsernameData = json_decode($UsernameData['body'], true);
                 if (!empty($UsernameData['detail'])) {
                     return array(
@@ -615,9 +620,8 @@ class ManagePanel
                     $UsernameData['subscription_url'] = $Get_Data_Panel['url_panel'] . "/" . ltrim($UsernameData['subscription_url'], "/");
                 }
                 if ($Get_Data_Panel['version_panel'] == "1") {
-                    $UsernameData['expire'] = strtotime($UsernameData['expire']);
-                    $UsernameData['links'] = base64_decode(outputlink($UsernameData['subscription_url']));
-                    $UsernameData['links'] = explode("\n", $UsernameData['links']);
+                    $UsernameData['expire'] = self::nxExpiry($UsernameData['expire']);
+                    $UsernameData['links'] = self::subscriptionLinks(outputlink($UsernameData['subscription_url']), $UsernameData['links'] ?? []);
                     $sublist_update = get_list_update($name_panel, $username);
                     if (!empty($sublist_update['error'])) {
                         return array(
@@ -2463,6 +2467,68 @@ class ManagePanel
         $vbAfterExtendOk();
         return $extend;
     }
+    private static function subscriptionLinks($body, $fallback)
+    {
+        if (is_string($body) && trim($body) !== '') {
+            $plain = base64_decode($body, true);
+            $lines = preg_split('/\R/', trim($plain === false ? $body : $plain));
+            $links = preg_grep('~^[a-z0-9+.-]+://~i', $lines);
+            if ($links) return array_values($links);
+        }
+        return is_array($fallback) ? $fallback : [];
+    }
+
+    private static function nxUser($reply, $username)
+    {
+        $code = (int)($reply['status'] ?? 0);
+        $row = json_decode($reply['body'] ?? '', true);
+        if ($code < 200 || $code >= 300 || !empty($reply['error']) || !empty($row['detail'])
+            || ($row['username'] ?? null) !== $username) return null;
+        return $row;
+    }
+
+    private static function nxExpiry($raw)
+    {
+        if ($raw === null || $raw === 0 || $raw === '0') return 0;
+        if (is_numeric($raw)) return (int)$raw;
+        return is_string($raw) ? strtotime($raw) : false;
+    }
+
+    private function nxExtra($panel, $invoice, $username, $field, $amount)
+    {
+        $fail = ['status'=>false,'msg'=>'تغییر سرویس در NexGuard تأیید نشد. پیش از تکرار، حساب را بررسی کنید.'];
+        if (!$invoice || !is_numeric($amount) || $amount < 0 || !is_finite((float)$amount)) return $fail;
+        $name = $panel['name_panel'];
+        $row = self::nxUser(getuser($username, $name), $username);
+        if (!$row || !array_key_exists($field, $row)) return $fail;
+        $duration = $field === 'expire';
+        $old = $duration ? self::nxExpiry($row[$field]) : $row[$field];
+        if (!is_numeric($old) || $old < 0) return $fail;
+        $target = $amount == 0 ? 0 : (int)round($duration
+            ? max(time(), $old) + $amount * 86400
+            : $old + $amount * 1073741824);
+        if ($amount > 0 && $target <= $old) return $fail;
+        $payload = [$field => $duration && $target ? date('c', $target) : $target];
+        if (isset($row['proxy_settings'])) $payload['proxy_settings'] = $row['proxy_settings'];
+        $result = Modifyuser($name, $username, $payload);
+        $code = (int)($result['status'] ?? 0);
+        if ($code >= 400 && $code < 500) return $fail;
+        // A lost PUT response is ambiguous. Read once, never repeat the write.
+        $fail['review'] = true;
+        $after = self::nxUser(getuser($username, $name), $username);
+        if (!$after || !array_key_exists($field, $after)) return $fail;
+        $actual = $duration ? self::nxExpiry($after[$field]) : $after[$field];
+        if (!is_numeric($actual) || (int)$actual !== $target) return $fail;
+        $flags = json_decode($invoice['notifctions'] ?? '', true);
+        if (!is_array($flags)) $flags = [];
+        $flags[$duration ? 'time' : 'volume'] = false;
+        update('invoice', 'notifctions', json_encode($flags), 'id_invoice', $invoice['id_invoice']);
+        if (($after['status'] ?? '') === 'active') {
+            update('invoice', 'Status', 'active', 'id_invoice', $invoice['id_invoice']);
+        }
+        return ['status'=>true,'data'=>$result];
+    }
+
     function extra_volume($username_account, $code_panel, $limit_volume_new)
     {
         $panel = select("marzban_panel", "*", "code_panel", $code_panel, "select");
@@ -2475,6 +2541,9 @@ class ManagePanel
         }
         if (($panel['type'] ?? '') === 'nvpanel') {
             return ['status' => false, 'msg' => 'خرید حجم اضافه برای ViraNet پشتیبانی نمی‌شود. تمدید فقط با محصول خود سرویس است.'];
+        }
+        if (($panel['username_panel'] ?? '') === '@nexguard:api' && $panel['type'] === 'marzban') {
+            return $this->nxExtra($panel, $invoice, $username_account, 'data_limit', $limit_volume_new);
         }
         $notif_value = json_decode($invoice['notifctions'], true);
         $notifctions = json_encode(array(
@@ -2611,6 +2680,9 @@ class ManagePanel
         }
         if (($panel['type'] ?? '') === 'nvpanel') {
             return ['status' => false, 'msg' => 'خرید زمان اضافه برای ViraNet پشتیبانی نمی‌شود. تمدید فقط با محصول خود سرویس است.'];
+        }
+        if (($panel['username_panel'] ?? '') === '@nexguard:api' && $panel['type'] === 'marzban') {
+            return $this->nxExtra($panel, $invoice, $username_account, 'expire', $limit_time_new);
         }
         $notif_value = json_decode($invoice['notifctions'], true);
         $notifctions = json_encode(array(
