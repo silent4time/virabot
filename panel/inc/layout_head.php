@@ -18,6 +18,9 @@ $navOwner = $navRole==='administrator';
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="favicon.php?size=192">
+  <script>if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});</script>
   <link rel="icon" type="image/png" href="favicon.php?v=2">
   <title><?= htmlspecialchars($pageTitle) ?> · ویرابات</title>
   <link rel="stylesheet" href="css/style.css?v=20261011b">
@@ -78,7 +81,12 @@ $navOwner = $navRole==='administrator';
       return s;
     };
   </script>
-</head>
+<style>
+@media(max-width:760px){.topbar .v6-wide,.topbar-tools .v6-wide{display:none}.topbar-tools{gap:4px}.topbar-tools .icon-btn{min-width:30px}}
+.ops .card input:not([type=checkbox]),.ops .card select,.ops .card textarea{min-width:0;max-width:100%;box-sizing:border-box}
+.ops .card label{min-width:0;overflow-wrap:anywhere}
+@media(max-width:560px){.ops .card form>label:not(:has([type=checkbox])){flex:1 1 100%}.ops .card form .btn{white-space:normal;max-width:100%}}
+</style></head>
 
 <body>
 
@@ -152,8 +160,8 @@ $navOwner = $navRole==='administrator';
             <span class="nav-icon"><?= icon('bank') ?></span><span class="nav-label">تنظیمات درگاه‌ها</span>
           </a>
           </details>
-          <?php if ($navOwner) foreach(['network'=>'پنل‌های شبکه','team'=>'مدیران و فروش','messages'=>'متن‌های ربات','health'=>'عملیات و اعلان‌ها'] as $route=>$label): ?>
-          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-icon"><?= icon(['network'=>'network','team'=>'team','messages'=>'bubble','health'=>'bell'][$route]) ?></span><span class="nav-label"><?= $label ?></span></a>
+          <?php if ($navOwner) foreach(['network'=>'پنل‌های شبکه','team'=>'مدیران و فروش','messages'=>'متن‌های ربات','health'=>'عملیات و سیستم','events'=>'مرکز اعلان‌ها','search'=>'جست‌وجوی سراسری','bots'=>'اتصال ربات‌ها'] as $route=>$label): ?>
+          <a href="<?= $route ?>.php" class="nav-item <?= $activeNav===$route?'active':'' ?>"><span class="nav-icon"><?= icon(['network'=>'network','team'=>'team','messages'=>'bubble','health'=>'pulse','events'=>'bell','search'=>'magnify','bots'=>'botlink'][$route]) ?></span><span class="nav-label"><?= $label ?></span></a>
           <?php endforeach; unset($route,$label); ?>
           <a href="keyboard.php" class="nav-item <?= $activeNav === 'keyboard' ? 'active' : '' ?>"
             title="<?= $textbotlang['panel']['layoutPageTitleKeyboard'] ?>">
@@ -174,7 +182,7 @@ $navOwner = $navRole==='administrator';
             <span class="nav-icon"><?= icon('info') ?></span><span class="nav-label">درباره</span>
           </a>
           <?php endif ?>
-          <a href="settings.php?tab=security" class="nav-item"><span class="nav-icon"><?= icon('lock') ?></span><span class="nav-label">تغییر رمز ورود</span></a>
+          <a href="security.php" class="nav-item <?= $activeNav==='security'?'active':'' ?>"><span class="nav-icon"><?= icon('lock') ?></span><span class="nav-label">امنیت و رمز ورود</span></a>
           <a href="logout.php" class="nav-item" title="<?= $textbotlang['panel']['layoutPageTitleLogout'] ?>">
             <span class="nav-icon"><?= icon('logout') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutNotificationsLabel'] ?></span>
@@ -203,8 +211,12 @@ $navOwner = $navRole==='administrator';
         </div>
         <div class="topbar-tools">
         <button class="icon-btn" aria-label="تغییر حالت روشن و تاریک" title="تغییر حالت روشن و تاریک" onclick="localStorage.setItem('panel-theme',document.documentElement.dataset.theme==='light'?'vira':'light');location.reload()"><?= icon('sun',17) ?></button>
-        <?php if($navOwner && $activeNav==='dashboard'): ?>
-        <a class="btn btn-ghost" href="receipts.php">رسیدهای منتظر · <?= db_count($pdo,"SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting' AND Payment_Method IN ('cart to cart','arze digital offline')") ?></a>
+        <?php if($navOwner):
+        $unread=db_count($pdo,"SELECT COUNT(*) FROM vb_panel_log WHERE id>COALESCE((SELECT last_id FROM vb_read_events WHERE owner=?),0) AND (event LIKE '%failed%' OR event LIKE '%error%' OR event LIKE '%limited%' OR event='network.recovered')",[$_SESSION['v6_owner']]);
+        ?>
+        <a class="icon-btn" href="events.php?mode=unread" aria-label="هشدارهای خوانده‌نشده <?= $unread ?>"><?= icon('bell',15) ?><?= $unread?min(99,$unread):'' ?></a>
+        <?php endif; if($navOwner && $activeNav==='dashboard'): ?>
+        <a class="btn btn-ghost v6-wide" href="receipts.php">رسیدهای منتظر · <?= db_count($pdo,"SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting' AND Payment_Method IN ('cart to cart','arze digital offline')") ?></a>
         <?php endif; ?>
           <a href="settings.php" class="icon-btn"
             title="<?= $textbotlang['panel']['layoutPageTitleSettings'] ?>"><?= icon('settings', 16) ?></a>

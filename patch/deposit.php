@@ -259,6 +259,11 @@ function vb_dep_migrate(PDO $pdo): array
     $done = [];
     $mysql = vb_dep_is_mysql($pdo);
     $logId = $mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_expenses (period CHAR(7) PRIMARY KEY, total BIGINT NOT NULL, actor VARCHAR(50), changed BIGINT)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_sessions (sid CHAR(64) PRIMARY KEY, owner VARCHAR(50) NOT NULL, client VARCHAR(100), seen BIGINT NOT NULL)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_mfa (owner VARCHAR(50) PRIMARY KEY, sealed VARCHAR(200) NOT NULL, slot BIGINT NOT NULL, recovery CHAR(64))");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_read_events (owner VARCHAR(50) PRIMARY KEY, last_id BIGINT NOT NULL)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_panel_health (panel_id BIGINT PRIMARY KEY, checked BIGINT, latency INT, reachable INT)");
     $pdo->exec("CREATE TABLE IF NOT EXISTS vb_panel_log (id $logId, actor VARCHAR(50), event VARCHAR(80), reference VARCHAR(100), created BIGINT)");
     if ($mysql) {
         $ddl = [
@@ -852,11 +857,19 @@ function vb_dep_close_notices(PDO $pdo, string $order_id, ?string $decision = nu
             if (function_exists('Editmessagetext')) {
                 $label = $decision === null ? vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id))
                     : $decision . ' · ' . htmlspecialchars($order_id);
-                Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
+                try {
+                    $reply = Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
+                } catch (Throwable $e) {
+                    continue;
+                }
+                if (empty($reply['ok']) && !preg_match('/message (is not modified|to edit not found)/i', (string)($reply['description'] ?? ''))) {
+                    continue;
+                }
+                $pdo->prepare('DELETE FROM payment_admin_notices WHERE id_order = ? AND chat_id = ? AND message_id = ?')
+                    ->execute([$order_id,$r['chat_id'],$r['message_id']]);
                 $n++;
             }
         }
-        $pdo->prepare('DELETE FROM payment_admin_notices WHERE id_order = ?')->execute([$order_id]);
     } catch (Throwable $e) {
         error_log('vb_dep_close_notices: ' . $e->getMessage());
     }

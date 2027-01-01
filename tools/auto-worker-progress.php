@@ -12,6 +12,10 @@ try {
     require $root . '/config.php';
     ob_end_clean();
     if (!isset($pdo) || !($pdo instanceof PDO)) exit(1);
+    if (!empty($ENABLE_TELEGRAM)) {
+        $override=$pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay='telegram_bot_token' LIMIT 1")->fetchColumn();
+        if(is_string($override) && $override!=='')$TELEGRAM_APIKEY=$override;
+    }
     $token = (string) ($BALE_APIKEY ?? '');
     if (!empty($ENABLE_BALE)) {
         $stmt = $pdo->query("SELECT ValuePay FROM PaySetting WHERE NamePay = 'bale_bot_token' LIMIT 1");

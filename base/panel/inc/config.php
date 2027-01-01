@@ -46,6 +46,7 @@ function db_count(PDO $pdo, string $sql, array $params = []): int
 {
     return (int) db_query($pdo, $sql, $params)->fetchColumn();
 }
+require_once __DIR__.'/security.php';
 function require_auth(): void
 {
     mv_secure_session();
@@ -56,7 +57,7 @@ function require_auth(): void
     }
     try {
         $admin = db_fetch($pdo, "SELECT id_admin FROM admin WHERE username = ?", [$_SESSION['admin_user']]);
-        if (!$admin) {
+        if (!$admin || !v6_session_ok($pdo,$admin['id_admin'])) {
             session_destroy();
             header('Location: login.php');
             exit;

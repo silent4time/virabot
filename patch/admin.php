@@ -6,6 +6,17 @@ $text_panel_admin_login_template = sprintf($textbotlang['Admin']['adminphp']['ms
 if (!in_array($from_id, $admin_ids))
     return;
 
+// Never log message text, callback payloads, keys or credentials.
+if (isset($pdo) && $pdo instanceof PDO) {
+    try {
+        $auditPlatform=($CURRENT_PLATFORM??'')==='bale'?'bale':'telegram';
+        $auditKind=!empty($datain)?'callback':'message';
+        $auditStep=(string)($user['step']??'');
+        if(!preg_match('/^[A-Za-z_]{1,60}$/D',$auditStep))$auditStep='action';
+        $pdo->prepare('INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)')
+            ->execute([(string)$from_id,$auditPlatform.'.'.$auditKind,$auditStep,time()]);
+    } catch(Throwable $ignored) {}
+}
 $closeReviewedNotice = static function ($chatId, $messageId) {
     $target = ['chat_id' => $chatId, 'message_id' => $messageId];
     $deleted = telegram('deleteMessage', $target);
@@ -3338,6 +3349,10 @@ $cfgBody2 = preg_replace(
     ]);
     $confirmResult = vb_payment_confirm((string) $order_id, ['by' => 'admin', 'admin_id' => $from_id]);
     $confirmCode = $confirmResult['code'] ?? '';
+    try{
+        $pdo->prepare('INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)')
+            ->execute([$from_id,($auditPlatform??'telegram').'.receipt.'.substr($confirmCode,0,35),$order_id,time()]);
+    }catch(Throwable $ignored){}
     if ($confirmCode === 'busy') {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
@@ -3417,6 +3432,10 @@ $cfgBody2 = preg_replace(
     update("user", "Processing_value", $Payment_report['id_user'], "id", $from_id);
     update("user", "Processing_value_one", $id_order, "id", $from_id);
     update("Payment_report", "payment_Status", "reject", "id_order", $id_order);
+    try{
+        $pdo->prepare('INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)')
+            ->execute([$from_id,($auditPlatform??'telegram').'.receipt.reject',$id_order,time()]);
+    }catch(Throwable $ignored){}
     vb_dep_close_notices($pdo, (string)$id_order, 'رد مدیر');
 
     sendmessage($from_id, $textbotlang['Admin']['Payment']['reasonRejecting'], $backadmin, 'HTML');

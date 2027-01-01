@@ -28,6 +28,7 @@ function vp_head($title,$nav,$lede='') {
     echo '<style>
     .ops{display:grid;gap:16px;min-width:0}.ops .card{padding:18px;overflow:auto;margin:0}
     .ops summary{cursor:pointer;font-weight:700;padding-block:10px}
+    .ops .card details{padding-block:6px}.ops .card details+details{border-top:1px solid #88714344}.ops .card{overflow-wrap:anywhere}
     .ops form,.ops .bar{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:10px 0}
     .ops label{display:grid;gap:6px;max-width:100%}
     .ops input,.ops select,.ops textarea{color:inherit;background:var(--bg,#211f1b);border:1px solid #817047;border-radius:8px;padding:10px;max-width:100%;font:inherit}

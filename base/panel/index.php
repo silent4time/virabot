@@ -47,12 +47,7 @@ include __DIR__ . '/inc/layout_head.php';
 ?>
 
 <?php if ($navOwner): ?>
-<?php include __DIR__.'/inc/sales_chart.php'; ?>
-<form method="get" class="card" style="display:flex;flex-direction:row;gap:10px;padding:12px;flex-wrap:wrap;margin-bottom:16px">
-<input class="input" style="flex:1;min-width:190px" required name="q" placeholder="شناسه، نام کاربری یا کد سفارش">
-<?php foreach(['users'=>'کاربران','invoice'=>'سفارشات','service'=>'سرویس‌ها','payment'=>'تراکنش‌ها'] as $destination=>$caption): ?>
-<button class="btn btn-ghost" formaction="<?= $destination ?>.php"><?= $caption ?></button>
-<?php endforeach; ?></form>
+<?php include __DIR__.'/inc/overview.php'; ?>
 <div class="card fade-up" style="margin-bottom:18px">
   <div class="card-body" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
     <strong>دسترسی سریع</strong>

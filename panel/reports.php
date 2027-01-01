@@ -30,6 +30,15 @@ if(isset($_GET['export']) && isset($exports[$_GET['export']])){
     }
     exit;
 }
+if($_SERVER['REQUEST_METHOD']==='POST' && vp_input('cmd')==='expense'){
+    $month=vp_input('month');$amount=vp_input('amount');
+    if(!preg_match('~^[0-9]{4}/(0[1-9]|1[0-2])$~D',$month) || !preg_match('/^[0-9]{1,15}$/D',$amount))
+        vp_done('ماه یا هزینه معتبر نیست.','error');
+    db_query($pdo,'REPLACE INTO vb_expenses(period,total,actor,changed) VALUES(?,?,?,?)',[$month,$amount,$actor['id_admin'],time()]);
+    vp_audit('report.expense',$month);
+    vp_done('مجموع هزینهٔ ماه ذخیره شد.');
+}
+$expenses=$pdo->query('SELECT period,total FROM vb_expenses')->fetchAll(PDO::FETCH_KEY_PAIR);
 $monthly=($_GET['period']??'')==='month';
 $width=$monthly?7:10;
 $filter=is_string($_GET['method']??null)?$_GET['method']:'';
@@ -44,21 +53,16 @@ $sellers=db_fetchAll($pdo,"SELECT u.id,u.agent,COUNT(*) AS orders,SUM(p.price) A
 $income=db_fetchAll($pdo,"SELECT SUBSTR(time,1,7) AS period,SUM(price) AS total FROM Payment_report WHERE payment_Status='paid' AND time IS NOT NULL GROUP BY SUBSTR(time,1,7) ORDER BY period DESC LIMIT 12");
 ?>
 <?php if ($income): ?>
-<details class="card"><summary>برآورد سود ماهانه</summary>
-<p>از مجموع مبلغ پایهٔ فاکتورهای پرداخت‌شده، هزینه‌ای که وارد می‌کنید کم می‌شود. هزینه در مرورگر محاسبه می‌شود و ذخیره نمی‌شود.</p>
-<div class="bar" id="margin">
-<label>ماه و مبلغ (تومان)<select><?php foreach($income as $item): ?>
-<option value="<?= (int)$item['total'] ?>"><?= ve($item['period']) ?> · <?= number_format($item['total']) ?></option>
-<?php endforeach; ?></select></label>
-<label>مجموع هزینه‌ها (تومان)<input type="number" min="0" step="1" dir="ltr" placeholder="هزینه را وارد کنید"></label>
-<output aria-live="polite"></output></div>
-<script>
-document.getElementById('margin').addEventListener('input',function(){
- const cost=this.querySelector('input');
- this.querySelector('output').textContent=cost.value && cost.validity.valid ?
- 'برآورد سود: '+(Number(this.querySelector('select').value)-cost.valueAsNumber).toLocaleString('fa-IR')+' تومان':'';
-});
-</script></details>
+<section class="card"><h3>خالص دریافتی ماهانه</h3>
+<p>دریافتی فاکتورهای پرداخت‌شده منهای هزینهٔ ثبت‌شدهٔ همان ماه، به تومان. هزینهٔ ثبت‌نشده صفر فرض نمی‌شود.</p>
+<div class="ops-table" tabindex="0"><table><thead><tr><th>ماه</th><th>دریافتی</th><th>هزینه</th><th>خالص برآوردی</th></tr></thead><tbody>
+<?php foreach($income as $item): $amount=$expenses[$item['period']]??null; ?>
+<tr><td><?= ve($item['period']) ?></td><td><?= number_format($item['total']) ?></td><td><?= $amount===null?'—':number_format($amount) ?></td><td><?= $amount===null?'—':number_format($item['total']-$amount) ?></td></tr>
+<?php endforeach ?></tbody></table></div>
+<form method="post" onsubmit="return confirm('مجموع هزینهٔ ماه انتخابی جایگزین شود؟')"><?php vp_csrf() ?>
+<label>ماه<select name="month"><?php foreach($income as $item): ?><option><?= ve($item['period']) ?></option><?php endforeach ?></select></label>
+<label>مجموع هزینه (تومان)<input type="number" name="amount" min="0" required></label>
+<button class="btn btn-primary" name="cmd" value="expense">ثبت هزینه</button></form></section>
 <?php endif; ?>
 <details class="card"><summary>پرداخت‌های نمایندگان فعلی · کل دوره</summary>
 <div class="ops-table" tabindex="0" role="region" aria-label="جدول با پیمایش افقی"><table><tr><th>شناسه</th><th>گروه</th><th>تعداد پرداخت</th><th>مجموع تومان</th></tr>

@@ -2,11 +2,78 @@
 require __DIR__.'/inc/operations.php';
 require_once __DIR__.'/inc/panel_types.php';
 $types=vp_types();
+$rates=['priceextravolume'=>'قیمت هر گیگ اضافه','priceextratime'=>'قیمت هر روز اضافه',
+    'pricecustomvolume'=>'هر گیگ سفارشی','pricecustomtime'=>'هر روز سفارشی',
+    'mainvolume'=>'حداقل گیگ','maxvolume'=>'حداکثر گیگ','maintime'=>'حداقل روز','maxtime'=>'حداکثر روز'];
+$groups=['f'=>'عادی','n'=>'نماینده','n2'=>'نماینده پیشرفته'];
+$switches=['sublink'=>['لینک اشتراک','onsublink','offsublink'],'config'=>['ارسال کانفیگ','onconfig','offconfig'],
+    'status_extend'=>['تمدید','on_extend','off_extend'],'TestAccount'=>['حساب آزمایشی','ONTestAccount','OFFTestAccount'],
+    'conecton'=>['شروع از اتصال اول','onconecton','offconecton']];
+$serviceFields=['inbounds'=>'اینباندها یا گروه‌ها','proxies'=>'پروتکل‌ها یا شناسهٔ سرویس‌ها'];
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     $id=(int)vp_input('id');
     $old=$id?db_fetch($pdo,'SELECT * FROM marzban_panel WHERE id=?',[$id]):null;
     if ($id && !$old) vp_done('پنل پیدا نشد.','error');
     $cmd=vp_input('action');
+    if($old && in_array($cmd,['rates','options','protocol'],true)){
+        $changes=[];
+        if($cmd==='rates'){
+            $group=vp_input('group');
+            if(!isset($groups[$group]))vp_done('گروه معتبر نیست.','error');
+            $numbers=[];
+            foreach($rates as $field=>$label){
+                $value=vp_input($field);
+                if($value==='')continue;
+                if(!preg_match('/^[0-9]{1,12}$/D',$value))vp_done('عدد صحیح نامنفی وارد کنید.','error');
+                $map=json_decode($old[$field]??'',true);
+                if(!is_array($map))vp_done('ساختار تعرفهٔ قبلی معتبر نیست.','error');
+                $map[$group]=$value;
+                $changes[$field]=json_encode($map);
+            }
+            foreach(['volume','time'] as $unit){
+                foreach(['main','max'] as $bound){
+                    $field=$bound.$unit;
+                    $numbers[$bound]=json_decode($changes[$field]??$old[$field]??'',true)[$group]??null;
+                }
+                if(is_numeric($numbers['max']) && $numbers['max']>0 && $numbers['main']>$numbers['max'])
+                    vp_done('حداقل از حداکثر بزرگ‌تر است.','error');
+            }
+        }elseif($cmd==='options'){
+            foreach($switches as $field=>[$label,$on,$off]){
+                if($old['type']==='nvpanel')continue;
+                if(in_array(vp_input($field),[$on,$off],true))$changes[$field]=vp_input($field);
+            }
+            if(in_array(vp_input('access'),['f','n','n2','all'],true))$changes['agent']=vp_input('access');
+        }else{
+            foreach($serviceFields as $field=>$label){
+                $raw=vp_input($field);
+                if($raw==='')continue;
+                $parsed=json_decode($raw);
+                if(strlen($raw)>16000 || (!is_object($parsed) && !is_array($parsed)))vp_done('ساختار JSON معتبر نیست.','error');
+                if($field==='inbounds' && in_array(vp_panel_kind($old),['pasarguard','nexguard'],true)){
+                    if(!is_array($parsed) || !$parsed)vp_done('فهرست گروه‌ها را وارد کنید.','error');
+                    foreach($parsed as $g)if(!is_int($g)||$g<1)vp_done('شناسهٔ گروه باید عدد مثبت باشد.','error');
+                }
+                $changes[$field]=json_encode($parsed,JSON_UNESCAPED_UNICODE);
+            }
+            foreach(['inboundid','inbound_deactive'] as $field){
+                $value=vp_input($field);
+                if($value==='')continue;
+                if(mb_strlen($value)>100 || ($old['type']==='eylan' && is_numeric($value)))vp_done('اینباند معتبر نیست.','error');
+                $changes[$field]=$value;
+            }
+        }
+        if(!$changes)vp_done('مقدار جدیدی وارد نشده است.','warning');
+        $pdo->beginTransaction();
+        $fresh=db_fetch($pdo,'SELECT * FROM marzban_panel WHERE id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''),[$id]);
+        foreach($changes as $field=>$value)if(!$fresh || $fresh[$field]!==$old[$field]){
+            $pdo->rollBack();vp_done('هم‌زمان تغییری ثبت شده است. دوباره بررسی کنید.','warning');
+        }
+        db_query($pdo,'UPDATE marzban_panel SET '.implode('=?,',array_keys($changes)).'=? WHERE id=?',[...array_values($changes),$id]);
+        vp_audit('panel.'.$cmd,$id.($cmd==='rates'?'/'.$group:''));
+        $pdo->commit();
+        vp_done('تنظیمات پنل ذخیره شد.');
+    }
     if($old && $cmd==='connection'){
         $kind=vp_panel_kind($old);
         if(!isset($types[$kind]) || in_array($types[$kind][1],['manual','pending'],true))vp_done('اتصال قابل تغییر نیست.','error');
@@ -103,7 +170,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
     vp_done('پنل ذخیره شد.');
 }
-$panels=db_fetchAll($pdo,'SELECT id,name_panel,type,status,version_panel,limit_panel,inboundid,username_panel,url_panel FROM marzban_panel ORDER BY id DESC');
+$panelColumns=array_merge(['id','name_panel','type','status','version_panel','limit_panel','inboundid','username_panel','url_panel','agent','inbound_deactive'],array_keys($switches),array_keys($rates),array_keys($serviceFields));
+$panels=db_fetchAll($pdo,'SELECT '.implode(',',$panelColumns).' FROM marzban_panel ORDER BY id DESC');
 vp_head('پنل‌های شبکه','network','');
 ?>
 <style>
@@ -139,12 +207,13 @@ vp_head('پنل‌های شبکه','network','');
 </form>
 <p hidden id="nv-help">توکن مصرف‌کنندهٔ ViraNet با استعلام موجودی بررسی می‌شود.</p><p hidden id="nx-help">اتصال آزمایشی PasarGuard با Bearer. نشانی پایهٔ HTTPS همراه پورت، بدون مسیر و کلید نماینده با پیشوند <bdi>nx_key_</bdi> را وارد کنید. پیش از فروش گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p>
 <p class="muted">پس از ثبت، اتصال و تنظیمات سرویس را بررسی و سپس فروش را فعال کنید.</p></section>
-<div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
+<p>تا وقتی صفحه باز است، دسترسی HTTPS مبدأهای عمومی هر ۹۰ ثانیه بررسی می‌شود. برای بررسی مجوز، آزمون اتصال را اجرا کنید.</p><div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
 <?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
 <?php foreach($panels as $p):
 $kind=vp_panel_kind($p); ?>
 <details class="card net-row"><summary>
 <strong><?= ve($p['name_panel']) ?></strong>
+<?php if($kind!=='Manualsale'): ?><small data-check="<?= (int)$p['id'] ?>">در انتظار بررسی</small><?php endif ?>
 <span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>
 <span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></summary>
 <form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
@@ -153,6 +222,30 @@ $kind=vp_panel_kind($p); ?>
 <?php if($kind==='nexguard' && $p['status']!=='active'): ?><p>پیش از فروش، گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p><?php endif; ?>
 <label>فعال<input name="active" type="checkbox" <?= ($p['status']??'')==='active'?'checked':'' ?>></label>
 <button class="btn btn-primary" name="action" value="save">ذخیره</button></form>
+<details><summary>دسترسی و تنظیمات فروش</summary>
+<form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+<label>گروه مجاز<select name="access"><option value="">بدون تغییر</option>
+<?php foreach(['all'=>'همه']+$groups as $k=>$label): ?><option value="<?= $k ?>" <?= ($p['agent']??'')===$k?'selected':'' ?>><?= $label ?></option><?php endforeach ?></select></label>
+<?php if($kind!=='nvpanel')foreach($switches as $field=>[$label,$on,$off]): ?>
+<label><?= $label ?><select name="<?= $field ?>"><option value="">بدون تغییر</option>
+<option value="<?= $on ?>" <?= ($p[$field]??'')===$on?'selected':'' ?>>فعال</option>
+<option value="<?= $off ?>" <?= ($p[$field]??'')===$off?'selected':'' ?>>غیرفعال</option></select></label>
+<?php endforeach ?><button class="btn btn-primary" name="action" value="options">ذخیره تنظیمات</button></form></details>
+<?php if($kind!=='nvpanel'): ?>
+<details><summary>تعرفه و محدودیت گروه‌ها</summary><p>مبلغ‌ها به تومان‌اند. فیلد خالی مقدار قبلی را حفظ می‌کند.</p>
+<?php foreach($groups as $g=>$title): ?><h4><?= $title ?></h4>
+<form method="post"><?php vp_csrf() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="group" value="<?= $g ?>">
+<?php foreach($rates as $field=>$label): $previous=json_decode($p[$field]??'',true)[$g]??'—'; ?>
+<label><?= $label ?> · فعلی <?= ve($previous) ?><input type="number" min="0" name="<?= $field ?>" dir="ltr"></label>
+<?php endforeach ?><button class="btn btn-primary" name="action" value="rates">ثبت تعرفهٔ <?= $title ?></button></form><?php endforeach ?></details>
+<?php if($kind!=='Manualsale'): ?><details><summary>گروه‌ها و تنظیمات پیشرفتهٔ سرویس</summary>
+<p>مقدار فعلی کنار هر فیلد نمایش داده می‌شود. فقط مقادیر جدید را وارد کنید. برای NexGuard و PasarGuard گروه‌ها را به شکل [1,2] بنویسید.</p>
+<form method="post"><?php vp_csrf() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
+<?php foreach(['inboundid'=>'اینباند اصلی','inbound_deactive'=>'اینباند غیرفعال'] as $field=>$label): ?>
+<label><?= $label ?> · <?= ve($p[$field]??'—') ?><input name="<?= $field ?>" maxlength="100"></label><?php endforeach ?>
+<?php foreach($serviceFields as $field=>$label): ?>
+<label style="width:100%"><?= $label ?> (JSON)<code dir="ltr" style="overflow-wrap:anywhere"><?= ve($p[$field]??'—') ?></code><textarea name="<?= $field ?>" dir="ltr"></textarea></label><?php endforeach ?>
+<button name="action" value="protocol" class="btn btn-primary">ذخیره تنظیمات سرویس</button></form></details><?php endif; endif ?>
 <?php if(isset($types[$kind]) && !in_array($types[$kind][1],['manual','pending'],true)): ?>
 <details><summary><?= $types[$kind][1]==='login'?'تغییر رمز اتصال و مشخصات':($kind==='hiddify'?'تغییر نشانی':'تغییر توکن و مشخصات') ?></summary>
 <p>برای تغییر رمز یا توکن ابتدا آن را در سرویس مقصد تغییر دهید، سپس اطلاعات جدید را در ویرابات ثبت کنید.</p>
@@ -169,6 +262,23 @@ $kind=vp_panel_kind($p); ?>
 <?php if($kind!=='nvpanel'): ?><button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button><?php endif; ?></form><?php endif; ?>
 </details><?php endforeach; ?>
 <script>
+// Probe the HTTPS origin, never the credential or a customer endpoint.
+const checks=[...document.querySelectorAll('[data-check]')];
+async function watchPanels(){
+ if(!document.hidden){
+  for(const el of checks){
+   if(document.hidden)break;
+   try{
+    const response=await fetch('reach.php',{method:'POST',body:new URLSearchParams({id:el.dataset.check,_csrf:document.querySelector('#panel-new [name=_csrf]').value})});
+    if(response.redirected)return;
+    const result=await response.json();
+    el.textContent=result?(Number(result.reachable)?'HTTPS · '+result.latency+' ms':'بدون پاسخ'):'بررسی دستی';
+   }catch{el.textContent='نامشخص'}
+  }
+ }
+ setTimeout(watchPanels,90000);
+}
+if(checks.length)watchPanels();
 const createForm=document.getElementById('panel-new');
 function fieldsForPanel(){
  const choice=createForm.elements.kind.selectedOptions[0], mode=choice.dataset.mode;

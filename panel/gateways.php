@@ -26,7 +26,10 @@ $methodNames = ['cart to cart','balepay','zarinpal','aqayepardakht','arze digita
 $methodMap = array_combine(array_keys($methods),$methodNames);
 $limits=array_combine(array_keys($methods),['cart','balepay','zarinpal','aqayepardakht','digitaltron','star','plisio','nowpayment','iranpay1','iranpay2','iranpay']);
 $accounts['statustarnado']='apiternado';
-$rangeKeys=[];
+$accounts['statusiranpay3']='apiiranpay';
+$bonus=array_combine(array_keys($methods),['cart','balepay','zarinpal','aqaypardokht',null,'star','plisio',null,'iranpay1','iranpay2','iranpay3']);
+$rangeKeys=['walletaddress','cashbacknowpayment'];
+foreach(array_filter($bonus) as $suffix)$rangeKeys[]='chashback'.$suffix;
 foreach($limits as $suffix){
     $rangeKeys[]='minbalance'.$suffix;
     $rangeKeys[]='maxbalance'.$suffix;
@@ -47,6 +50,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES (?,?,?,?)',
             [$operator['id_admin'],'gateway.'.$event,$id,time()]);
     };
+    if(isset($_POST['bonus']) || isset($_POST['wallet'])){
+        if(isset($_POST['bonus']) && (!empty($bonus[$id]) || $id==='statusnowpayment')){
+            $key=$id==='statusnowpayment'?'cashbacknowpayment':'chashback'.$bonus[$id];$val=trim((string)$_POST['bonus']);
+            $valid=preg_match('/^(100|[1-9]?[0-9])$/D',$val);
+        }elseif(isset($_POST['wallet']) && in_array($id,['digistatus','statusSwapWallet','statustarnado','statusiranpay3'],true)){
+            $key='walletaddress';$val=trim((string)$_POST['wallet']);
+            $valid=preg_match('/^T[1-9A-HJ-NP-Za-km-z]{33}$/D',$val);
+        }else{$valid=false;}
+        if(!$valid)flash('error','نشانی یا درصد معتبر نیست.');
+        else{
+            $pdo->beginTransaction();vb_dep_set($pdo,$key,$val);$recordGateway($key);$pdo->commit();
+            flash('success','تنظیمات ذخیره شد.');
+        }
+        header('Location: gateways.php');exit;
+    }
     if (isset($_POST['range'])) {
         $low=trim((string)($_POST['min']??''));
         $high=trim((string)($_POST['max']??''));
@@ -163,6 +181,14 @@ include __DIR__ . '/inc/layout_head.php';
         </form>
         <?php endif; ?>
         <?php if ($canEdit && !$blocked): ?>
+        <?php if(!empty($bonus[$id]) || $id==='statusnowpayment'): ?><details style="width:100%"><summary>درصد بازگشت وجه</summary>
+        <form method="post"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
+        <label>درصد<input type="number" min="0" max="100" required name="bonus" value="<?= htmlspecialchars($ranges[$id==='statusnowpayment'?'cashbacknowpayment':'chashback'.$bonus[$id]]??'0') ?>"></label>
+        <button class="btn btn-ghost">ثبت درصد</button></form></details><?php endif ?>
+        <?php if(in_array($id,['digistatus','statusSwapWallet','statustarnado','statusiranpay3'],true)): ?>
+        <details style="width:100%"><summary>کیف پول مشترک ترون</summary><p dir="ltr" style="overflow-wrap:anywhere"><?= htmlspecialchars($ranges['walletaddress']??'—') ?></p>
+        <form method="post" onsubmit="return confirm('نشانی دریافت برای همهٔ روش‌های وابسته تغییر کند؟')"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">
+        <label>نشانی جدید TRX<input name="wallet" dir="ltr" required maxlength="34"></label><button class="btn btn-ghost">تغییر کیف پول مشترک</button></form></details><?php endif ?>
         <details style="width:100%"><summary>محدودهٔ پرداخت</summary>
         <form method="post" style="display:grid;gap:8px">
           <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">

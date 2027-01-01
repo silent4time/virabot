@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   if ($username === '' || $password === '') {
     $error = $textbotlang['panel']['loginEnterCredentials'];
-  } elseif (!hash_equals($_SESSION['csrf'] ?? '', (string) ($_POST['_csrf'] ?? ''))) {
+  } elseif (empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'] ?? '', (string) ($_POST['_csrf'] ?? ''))) {
     $error = $textbotlang['panel']['configInvalidRequest'];
   } elseif (!check_login_rate($ip) || !check_login_rate('user:' . mb_strtolower($username))) {
 
@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $isCorrect = $admin && hash_equals($storedHash, (string) $password);
     }
 
-    if ($isCorrect && $admin) {
+    if ($isCorrect && $admin && v6_second($pdo,$admin['id_admin'],trim((string)($_POST['otp']??'')))) {
 
       if (!$isHashed || password_needs_rehash($storedHash, PASSWORD_BCRYPT, ['cost' => 12])) {
         $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
@@ -53,10 +53,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       clear_login_rate($ip);
       clear_login_rate('user:' . mb_strtolower($username));
       session_regenerate_id(true);
+      $_SESSION=[];
+      if(strlen(trim((string)($_POST['otp']??'')))===24 && db_count($pdo,'SELECT COUNT(*) FROM vb_mfa WHERE owner=?',[$admin['id_admin']])){
+          $_SESSION['recovered_until']=time()+300;
+      }
+      v6_session_open($pdo,$admin['id_admin']);
+      db_query($pdo,'INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)',[$admin['id_admin'],'web.login',v6_client(),time()]);
       $_SESSION['admin_user'] = $admin['username'];
       $_SESSION['login_time'] = time();
       flash('success', $textbotlang['panel']['loginWelcomeBack'] . $admin['username']);
-      header('Location: index.php');
+      header('Location: '.(isset($_SESSION['recovered_until'])?'security.php':'index.php'));
       exit;
     } else {
       $error = $textbotlang['panel']['loginWrongCredentials'];
@@ -72,6 +78,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
   <meta name="theme-color" content="#0d0d0d" id="mtc">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="favicon.php?size=192">
+  <script>if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});</script>
   <link rel="icon" type="image/png" href="favicon.php?v=2">
   <title>ورود — ویرابات</title>
   <link rel="stylesheet" href="css/style.css?v=20261011b">
@@ -110,6 +119,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <input type="password" id="password" name="password" class="input" placeholder="••••••••"
               autocomplete="current-password" required maxlength="200">
           </div>
+          <div class="field"><label for="otp">کد رمزساز یا بازیابی (اگر فعال است)</label>
+          <input type="text" class="input" autocomplete="one-time-code" name="otp" id="otp" maxlength="24" dir="ltr"></div>
           <button type="submit" class="btn btn-primary" id="loginBtn">
             <span id="loginText"><?= $textbotlang['panel']['loginShowPassword'] ?></span>
             <span id="loginSpin"
