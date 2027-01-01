@@ -40,9 +40,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
         }elseif($cmd==='options'){
             foreach($switches as $field=>[$label,$on,$off]){
-                if($old['type']==='nvpanel')continue;
+                if($old['type']==='nvpanel' && $field!=='status_extend')continue;
                 if(in_array(vp_input($field),[$on,$off],true))$changes[$field]=vp_input($field);
             }
+            if(in_array(vp_input('renew_same_only'),['0','1'],true))$changes['renew_same_only']=(int)vp_input('renew_same_only');
             if(in_array(vp_input('access'),['f','n','n2','all'],true))$changes['agent']=vp_input('access');
         }else{
             foreach($serviceFields as $field=>$label){
@@ -203,7 +204,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     header('Location: network.php?edit='.(int)$id.'#panel-'.(int)$id,true,303);
     exit;
 }
-$panelColumns=array_merge(['id','name_panel','type','status','version_panel','limit_panel','inboundid','username_panel','url_panel','agent','inbound_deactive'],array_keys($switches),array_keys($rates),array_keys($serviceFields));
+$panelColumns=array_merge(['id','name_panel','type','status','version_panel','limit_panel','inboundid','username_panel','url_panel','agent','renew_same_only','inbound_deactive'],array_keys($switches),array_keys($rates),array_keys($serviceFields));
 $panels=db_fetchAll($pdo,'SELECT '.implode(',',$panelColumns).' FROM marzban_panel ORDER BY id DESC');
 $productTotals=array_column(db_fetchAll($pdo,'SELECT Location AS panel_name,COUNT(*) AS total FROM product GROUP BY Location'),'total','panel_name');
 $activeTotals=array_column(db_fetchAll($pdo,"SELECT Service_location AS panel_name,COUNT(*) AS total FROM invoice WHERE Status='active' GROUP BY Service_location"),'total','panel_name');
@@ -290,7 +291,9 @@ $host=parse_url((string)$p['url_panel'],PHP_URL_HOST);
 <form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
 <label>گروه مجاز<select name="access"><option value="">بدون تغییر</option>
 <?php foreach(['all'=>'همه']+$groups as $k=>$label): ?><option value="<?= $k ?>" <?= ($p['agent']??'')===$k?'selected':'' ?>><?= $label ?></option><?php endforeach ?></select></label>
-<?php if($kind!=='nvpanel')foreach($switches as $field=>[$label,$on,$off]): ?>
+<?php if($kind==='nvpanel'): ?><span>ویرانت فقط همان سرویس را تمدید می‌کند.</span><?php else: ?>
+<label>انتخاب محصول در تمدید<select name="renew_same_only"><option value="0">محصولات مجاز پنل</option><option value="1" <?= !empty($p['renew_same_only'])?'selected':'' ?>>فقط محصول فعلی</option></select></label>
+<?php endif; foreach($switches as $field=>[$label,$on,$off]): if($kind==='nvpanel' && $field!=='status_extend')continue; ?>
 <label><?= $label ?><select name="<?= $field ?>"><option value="">بدون تغییر</option>
 <option value="<?= $on ?>" <?= ($p[$field]??'')===$on?'selected':'' ?>>فعال</option>
 <option value="<?= $off ?>" <?= ($p[$field]??'')===$off?'selected':'' ?>>غیرفعال</option></select></label>

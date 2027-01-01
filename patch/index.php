@@ -1440,6 +1440,20 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $mainvolume = $mainvolume[$user['agent']];
     $maxvolume = json_decode($marzban_list_get['maxvolume'], true);
     $maxvolume = $maxvolume[$user['agent']];
+    if(vb_same_plan($marzban_list_get) && $nameloc['name_product']!==$textbotlang['hardcoded']['testServiceName2'] &&
+        !in_array($nameloc['name_product'],[$textbotlang['extracted']['index_php']['customVolumeButton'],$textbotlang['extracted']['index_php']['customServiceButton']],true)){
+        $current=vb_current_plan($pdo,$nameloc,$user['agent']);
+        if($current===null){
+            sendmessage($from_id,'محصول فعلی برای تمدید در دسترس نیست.',$keyboard,'HTML');
+            return;
+        }
+        savedata('clear','id_invoice',$nameloc['id_invoice']);
+        Editmessagetext($from_id,$message_id,$textbotlang['users']['extend']['selectservice'],json_encode(['inline_keyboard'=>[
+            [['text'=>$textbotlang['keyboard']['renewCurrentPlan'],'callback_data'=>'exntedagei']],
+            [['text'=>$textbotlang['keyboard']['backToServiceInfo'],'callback_data'=>'product_'.$nameloc['id_invoice']]]
+        ]]));
+        return;
+    }
     $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :service_location OR Location = '/all') AND agent = :agent AND one_buy_status = '0'");
     $stmt->execute([
         ':service_location' => $marzban_list_get['name_panel'],
@@ -1473,6 +1487,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             $hide_panel = json_decode($result['hide_panel'], true);
             if (in_array($nameloc['Service_location'], $hide_panel))
                 continue;
+            $result['price_product']=vb_renew_price($result);
             if (intval($user['pricediscount']) != 0) {
                 $resultper = ($result['price_product'] * $user['pricediscount']) / 100;
                 $result['price_product'] = $result['price_product'] - $resultper;
@@ -1541,6 +1556,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
     $statusshowprice = select("shopSetting", "*", "Namevalue", "statusshowprice", "select")['value'];
     while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        $result['price_product']=vb_renew_price($result);
         if (intval($user['pricediscount']) != 0) {
             $resultper = ($result['price_product'] * $user['pricediscount']) / 100;
             $result['price_product'] = $result['price_product'] - $resultper;
@@ -1586,26 +1602,11 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
     } elseif ($datain == "exntedagei") {
-        $stmt = $pdo->prepare("SELECT value FROM service_other WHERE username = :username AND type = 'extend_user' AND status = 'paid' ORDER BY time DESC");
-        $stmt->execute([
-            ':username' => $nameloc['username'],
-        ]);
-        if ($stmt->rowCount() == 0) {
-            $codeproduct = select("product", "*", "name_product", $nameloc['name_product']);
-        } else {
-            $service_other = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($service_other == false || !(is_string($service_other['value']) && is_array(json_decode($service_other['value'], true)))) {
-                sendmessage($from_id, $textbotlang['extracted']['index_php']['renewNotPossibleCurrentPlan'], $keyboard, 'HTML');
-                return;
-            }
-            $service_other = json_decode($service_other['value'], true);
-            $codeproduct = select("product", "code_product", "code_product", $service_other['code_product'], "select");
-        }
-        if ($codeproduct == false) {
-            sendmessage($from_id, $textbotlang['extracted']['index_php']['renewNotPossibleCurrentPlan'], $keyboard, 'HTML');
+        $codeproduct=vb_current_plan($pdo,$nameloc,$user['agent']);
+        if($codeproduct===null){
+            sendmessage($from_id,$textbotlang['extracted']['index_php']['renewNotPossibleCurrentPlan'],$keyboard,'HTML');
             return;
         }
-        $codeproduct = $codeproduct['code_product'];
         $marzban_list_get = select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
     } else {
         $codeproduct = $dataget[1];
@@ -1635,6 +1636,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         sendmessage($from_id, $textbotlang['extracted']['index_php']['renewGenericError'], $keyboard, 'HTML');
         return;
     }
+    if($product['code_product']!=='custom_volume')$product['price_product']=vb_renew_price($product);
     savedata("save", "time", $product['Service_time']);
     savedata("save", "data_limit", $product['Volume_constraint']);
     savedata("save", "price_product", $product['price_product']);
@@ -1654,7 +1656,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $result = ($product['price_product'] * $user['pricediscount']) / 100;
         $pricelastextend = number_format(round($product['price_product'] - $result, 0));
     } else {
-        $pricelastextend = $product['price_product'];
+        $pricelastextend = number_format((float)$product['price_product']);
     }
     $textextend = sprintf($textbotlang['hardcoded']['renewInvoiceCreated'], $nameloc['username'], $product['name_product'], $pricelastextend, $product['Service_time'], $product['Volume_constraint'], $product['note'], $user['Balance']);
     if ($user['step'] == "getvolumecustomuserforextend") {
@@ -1728,7 +1730,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $stmt->bindParam(':Location', $marzban_list_get['name_panel'], PDO::PARAM_STR);
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
-    if(!$info_product){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
+        if(!$info_product){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
+        $info_product['price_product']=vb_renew_price($info_product);
     }
     $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
     $info_product['price_product'] = $info_product['price_product'] - $result;
@@ -1806,6 +1809,16 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         ]);
         $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
     }
+    if(!$prodcut){sendmessage($from_id,'محصول برای تمدید در دسترس نیست.',null,'HTML');return;}
+    if(vb_same_plan($marzban_list_get) && $nameloc['name_product']!==$textbotlang['hardcoded']['testServiceName2'] &&
+       !in_array($nameloc['name_product'],[$textbotlang['extracted']['index_php']['customVolumeButton'],$textbotlang['extracted']['index_php']['customServiceButton']],true) &&
+       vb_current_plan($pdo,$nameloc,$user['agent'])!==(string)$prodcut['code_product']){
+        sendmessage($from_id,'فقط محصول فعلی قابل تمدید است.',null,'HTML');return;
+    }
+    if($prodcut['code_product']!=='custom_volume')$prodcut['price_product']=vb_renew_price($prodcut);
+    if(isset($userdata['price_product']) && (float)$userdata['price_product']!==(float)$prodcut['price_product']){
+        sendmessage($from_id,'قیمت تمدید تغییر کرده است. دوباره فاکتور بگیرید.',null,'HTML');return;
+    }
     $pricelastextend = $prodcut['price_product'];
     if ($prodcut == false || !in_array($nameloc['Status'], ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold'])) {
         sendmessage($from_id, $textbotlang['extracted']['index_php']['renewError'], null, 'HTML');
@@ -1837,7 +1850,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     }
     if (intval($user['pricediscount']) != 0) {
         $result = ($pricelastextend * $user['pricediscount']) / 100;
-        $pricelastextend = $pricelastextend - $result;
+        $pricelastextend = round($pricelastextend - $result);
         sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
     }
     if (intval($user['maxbuyagent']) != 0 and $user['agent'] == "n2") {
@@ -1876,13 +1889,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
                 "Service_time" => $prodcut['Service_time'],
                 "oldvolume" => $DataUserOut['data_limit'],
                 "oldtime" => $DataUserOut['expire'],
+        'invoice_id'=>$nameloc['id_invoice'],
                 'code_product' => $prodcut['code_product'],
                 'id_order' => $randomString
             ));
             $type = "extend_user";
             $status = "unpaid";
             $extend = '';
-            $stmt->execute([$from_id, $nameloc['username'], $value, $type, $dateacc, $prodcut['price_product'], $extend, $status]);
+            $stmt->execute([$from_id, $nameloc['username'], $value, $type, $dateacc, $pricelastextend, $extend, $status]);
             update("user", "Processing_value_one", "{$nameloc['username']}%$randomString", "id", $from_id);
             update("user", "Processing_value_tow", "getextenduser", "id", $from_id);
             return;
@@ -1918,8 +1932,8 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $valurcashbackextend = json_decode(select("shopSetting", "*", "Namevalue", "chashbackextend_agent", "select")['value'], true)[$user['agent']];
     }
     if (intval($valurcashbackextend) != 0 and intval($pricelastextend) != 0) {
-        $result = ($prodcut['price_product'] * $valurcashbackextend) / 100;
-        $pricelastextend = $pricelastextend - $result;
+        $result = round(($pricelastextend * $valurcashbackextend) / 100);
+        $pricelastextend = round($pricelastextend - $result);
         sendmessage($from_id, sprintf($textbotlang['hardcoded']['renewGiftCharged'], $result), null, 'HTML');
     }
     $stmt = $pdo->prepare("UPDATE user SET Balance = Balance - ? WHERE id = ?");
@@ -1931,13 +1945,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         "Service_time" => $prodcut['Service_time'],
         "oldvolume" => $DataUserOut['data_limit'],
         "oldtime" => $DataUserOut['expire'],
+        'invoice_id'=>$nameloc['id_invoice'],
         'code_product' => $prodcut['code_product'],
         'id_order' => $randomString
     ));
     $type = "extend_user";
     $status = "paid";
     $extend_json = json_encode($extend);
-    $stmt->execute([$from_id, $nameloc['username'], $value, $type, $dateacc, $prodcut['price_product'], $extend_json, $status]);
+    $stmt->execute([$from_id, $nameloc['username'], $value, $type, $dateacc, $pricelastextend, $extend_json, $status]);
     update("invoice", "Status", "active", "id_invoice", $id_invoice);
     if ($datain == "confirmserdiscount") {
         $SellDiscountlimit = select("DiscountSell", "*", "codeDiscount", $partsdic[1], "select");
@@ -1987,7 +2002,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             ],
         ]
     ]);
-    $text_report = sprintf($textbotlang['hardcoded']['renewReportAdmin'], $from_id, $username, $nameloc['username'], $first_name, $nameloc['Service_location'], $prodcut['name_product'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $prodcut['price_product'], $balanceformatsellbefore, $balanceformatsell, $timejalali);
+    $text_report = sprintf($textbotlang['hardcoded']['renewReportAdmin'], $from_id, $username, $nameloc['username'], $first_name, $nameloc['Service_location'], $prodcut['name_product'], $prodcut['Volume_constraint'], $prodcut['Service_time'], $pricelastextend, $balanceformatsellbefore, $balanceformatsell, $timejalali);
     if (strlen($setting['Channel_Report']) > 0) {
         telegram('sendmessage', [
             'chat_id' => $setting['Channel_Report'],
