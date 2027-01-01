@@ -46,8 +46,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add')
   try {
     db_query(
       $pdo,
-      "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0')",
-      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category]
+      "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status,vb_enabled) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0',?)",
+      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category,isset($_POST['sale_enabled'])?1:0]
     );
     flash('success', $textbotlang['panel']['productAddedPrefix'] . $name . $textbotlang['panel']['productAddedSuffix']);
   } catch (Exception $e) {
@@ -62,11 +62,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
   $pid = (int) ($_POST['edit_id'] ?? 0);
   $name = trim($_POST['name_product'] ?? '');
   if ($pid && $name !== '') {
+    $source=db_fetch($pdo,'SELECT nv_imported,Location FROM product WHERE id=?',[$pid]);
+    if(!empty($source['nv_imported']) && (($source['Location']!==($_POST['namepanel']??'')) || (isset($_POST['sale_enabled']) && (int)($_POST['price_product']??0)<=0))){
+      flash('error','برای فعال‌سازی محصول ویرانت قیمت فروش مثبت لازم است. پنل مبدأ را تغییر ندهید.');
+      header('Location: product.php');exit;
+    }
     try {
       db_query(
         $pdo,
-        "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=? WHERE id=?",
-        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, $pid]
+        "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=?,vb_enabled=? WHERE id=?",
+        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, isset($_POST['sale_enabled'])?1:0, $pid]
       );
       flash('success', $textbotlang['panel']['productEdited']);
     } catch (Exception $e) {
@@ -153,11 +158,12 @@ include __DIR__ . '/inc/layout_head.php';
       <label>عملیات گروهی<select name="operation" class="select" required>
         <option value="">انتخاب عملیات</option><option value="price">قیمت (تومان)</option>
         <option value="category">دسته‌بندی</option><option value="volume">حجم (گیگابایت)</option>
-        <option value="days">مدت (روز)</option><option value="panel">پنل</option><option value="delete">حذف گروهی</option>
+        <option value="days">مدت (روز)</option><option value="panel">پنل</option><option value="enabled">وضعیت فروش</option><option value="delete">حذف گروهی</option>
       </select></label>
       <?php foreach(['price'=>'قیمت جدید به تومان','volume'=>'حجم جدید به گیگابایت','days'=>'مدت جدید به روز'] as $field=>$caption): ?>
       <label data-bulk="<?= $field ?>" hidden><?= $caption ?><input disabled required class="input" name="<?= $field ?>" inputmode="numeric" maxlength="<?= $field==='price'?12:6 ?>"></label>
       <?php endforeach; ?>
+      <label data-bulk="enabled" hidden>وضعیت فروش<select name="enabled" required disabled class="select"><option value="">انتخاب کنید</option><option value="1">فعال</option><option value="0">غیرفعال</option></select></label>
       <label data-bulk="category" hidden>دستهٔ جدید<select class="select" name="category" required disabled>
         <option value="" disabled selected>انتخاب کنید</option>
         <?php foreach($categoryNames as $id=>$name): ?><option value="<?= (int)$id ?>"><?= htmlspecialchars($name) ?></option><?php endforeach; ?>
@@ -182,7 +188,7 @@ include __DIR__ . '/inc/layout_head.php';
             <th><?= $textbotlang['panel']['productAddProductTitle'] ?></th>
             <th><?= $textbotlang['panel']['productEditProductTitle'] ?></th>
             <th><?= $textbotlang['panel']['productFieldProductName'] ?></th>
-            <th data-nosort><?= $textbotlang['panel']['productFieldVolumeGb'] ?></th>
+            <th>وضعیت فروش</th><th data-nosort><?= $textbotlang['panel']['productFieldVolumeGb'] ?></th>
           </tr>
         </thead>
         <tbody>
@@ -191,7 +197,7 @@ include __DIR__ . '/inc/layout_head.php';
             <tr>
               <td><input type="checkbox" form="product-bulk" class="product-select" name="ids[]" value="<?= (int)$p['id'] ?>" aria-label="انتخاب <?= htmlspecialchars($p['name_product']??'',ENT_QUOTES) ?>"></td>
               <td class="cf"><?= $i++ ?></td>
-              <td class="cs"><?= htmlspecialchars($p['name_product'] ?? '') ?></td>
+              <td class="cs"><?= htmlspecialchars($p['name_product'] ?? '') ?><?php if(!empty($p['nv_imported'])): ?><br><small>ویرانت · عمده <?= $p['nv_wholesale']===null?'نامشخص':number_format((int)$p['nv_wholesale']).' تومان' ?></small><?php endif ?></td>
               <td class="cn cs"><?= number_format((int) ($p['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['productFieldServiceDays'] ?></span></td>
               <td class="cn"><?= htmlspecialchars($p['Volume_constraint'] ?? '—') ?> <span class="cf">GB</span></td>
               <td class="cn"><?= htmlspecialchars($p['Service_time'] ?? '—') ?> <span class="cf"><?= $textbotlang['panel']['productFieldPriceToman'] ?></span></td>
@@ -200,6 +206,7 @@ include __DIR__ . '/inc/layout_head.php';
                     class="tag tag-info"><?= htmlspecialchars($p['category']) ?></span><?php else: ?><span
                     class="cf">—</span><?php endif; ?></td>
               <td class="cm" style="font-size:.72rem"><?= htmlspecialchars($p['code_product'] ?? '') ?></td>
+              <td><span class="tag <?= $p['vb_enabled']?'tag-ok':'tag-no' ?>"><?= $p['vb_enabled']?'فعال':'غیرفعال' ?></span></td>
               <td>
                 <div style="display:flex;gap:5px">
                   <button class="btn btn-ghost btn-sm btn-icon" title="<?= htmlspecialchars($textbotlang['panel']['productEditBtn']) ?>"
@@ -231,6 +238,7 @@ include __DIR__ . '/inc/layout_head.php';
       <div class="modal-body">
         <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
         <input type="hidden" name="action" value="add">
+        <label>فعال برای فروش <input type="checkbox" name="sale_enabled" checked></label>
         <div class="form-grid">
           <div class="field full">
             <label><?= $textbotlang['panel']['productFieldDescription'] ?></label>
@@ -297,6 +305,7 @@ include __DIR__ . '/inc/layout_head.php';
       <div class="modal-body">
         <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
         <input type="hidden" name="action" value="edit">
+        <label>فعال برای فروش <input type="checkbox" name="sale_enabled" id="edit_enabled"></label>
         <input type="hidden" name="edit_id" id="edit_id">
         <div class="form-grid">
           <div class="field full">
@@ -354,7 +363,7 @@ include __DIR__ . '/inc/layout_head.php';
   </div>
 </div>
 
-<script src="js/product.js?v=602"></script>
+<script src="js/product.js?v=605"></script>
 <?php if(isset($_GET['add'])): ?><script>window.addEventListener('DOMContentLoaded',()=>openModal('addModal'))</script><?php endif; ?>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

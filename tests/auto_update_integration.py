@@ -232,6 +232,19 @@ def main():
             require $argv[1].'.php';
         """,page,json.dumps(data))
     php(args.app,"-r","require 'config.php'; $pdo->exec(\"INSERT INTO product (name_product,Location,one_buy_status,hide_panel) VALUES ('rename-test','fixture-pasarguard',0,'{}')\");")
+    php(args.app,"-r",'''
+        function mv_secure_session() {}
+        $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
+        $_SERVER['REQUEST_METHOD']='POST';
+        $_SERVER['SCRIPT_NAME']='/panel/network.php';
+        $_SERVER['HTTP_HOST']='example.invalid';
+        require 'config.php';
+        $id=$pdo->query("SELECT id FROM marzban_panel WHERE name_panel='fixture-eylan'")->fetchColumn();
+        $_POST=['_csrf'=>'fixture-csrf','id'=>(string)$id,'action'=>'connection','url'=>'https://eylan.invalid','password'=>'new-test-key','inbound'=>'l2tp'];
+        chdir('panel');
+        require 'network.php';
+    ''')
+    db_assertions(args.app,"SELECT COUNT(*) FROM marzban_panel WHERE name_panel='fixture-eylan' AND inboundid='l2tp' AND password_panel='new-test-key' AND url_panel='https://eylan.invalid'",1)
     for suffix, fields, expected in [('one',{'unlimited':'on'},'unlimited'),('two',{'capacity':''},'unlimited'),('three',{'capacity':'0'},'0')]:
         name='fixture-pasar-'+suffix
         catalog_post('network',dict(action='save',name=name,**fields))
@@ -260,6 +273,10 @@ def main():
             chdir('panel');
             require 'product.php';
         """,operation,json.dumps(fields))
+    bulk_post('enabled',enabled='0')
+    db_assertions(args.app,"SELECT COUNT(*) FROM product WHERE name_product LIKE 'bulk-%' AND vb_enabled=1",1)
+    bulk_post('enabled',enabled='1')
+    db_assertions(args.app,"SELECT COUNT(*) FROM product WHERE name_product LIKE 'bulk-%' AND vb_enabled=1",3)
     bulk_post('price',price='۳۵۰۰۰')
     db_assertions(args.app,"SELECT COUNT(*) FROM product WHERE name_product LIKE 'bulk-%' AND price_product='35000'",2)
     bulk_post('delete',confirmed='1')

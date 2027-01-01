@@ -2,7 +2,7 @@
 function vb_bulk_products(PDO $pdo,array $input): int {
     $ids=$input['ids']??[];
     $op=$input['operation']??'';
-    $columns=['price'=>'price_product','volume'=>'Volume_constraint','days'=>'Service_time','category'=>'category','panel'=>'Location'];
+    $columns=['price'=>'price_product','volume'=>'Volume_constraint','days'=>'Service_time','category'=>'category','panel'=>'Location','enabled'=>'vb_enabled'];
     if(!is_array($ids)||!$ids||count($ids)>500||!is_string($op)||($op!=='delete'&&!isset($columns[$op])))
         throw new InvalidArgumentException('بین ۱ تا ۵۰۰ محصول و یک عملیات را انتخاب کنید.');
     foreach($ids as $id){
@@ -19,7 +19,9 @@ function vb_bulk_products(PDO $pdo,array $input): int {
         if($op!=='delete'){
             $value=$input[$op]??null;
             if(!is_string($value))throw new InvalidArgumentException('مقدار را وارد کنید.');
-            if($op==='category'){
+            if($op==='enabled'){
+                if(!in_array($value,['0','1'],true))throw new InvalidArgumentException('وضعیت نامعتبر است.');
+            }elseif($op==='category'){
                 if($value==='none')$value='';
                 else{
                     $row=db_fetch($pdo,'SELECT remark FROM category WHERE id=?'.$lock,[$value]);
@@ -42,6 +44,12 @@ function vb_bulk_products(PDO $pdo,array $input): int {
         $where=" WHERE id IN ($marks)";
         if(count(db_fetchAll($pdo,'SELECT id FROM product'.$where.$lock,array_values($ids)))!==count($ids))
             throw new InvalidArgumentException('فهرست محصولات تغییر کرده است. دوباره انتخاب کنید.');
+        if(in_array($op,['panel','enabled','price'],true)){
+            $guard=['panel'=>'1=1','enabled'=>'price_product+0<=0','price'=>'vb_enabled=1'][$op];
+            if(($op==='panel'||($op==='enabled'&&$value==='1')||($op==='price'&&$value==='0')) &&
+                db_count($pdo,'SELECT COUNT(*) FROM product'.$where.' AND nv_imported=1 AND '.$guard,array_values($ids)))
+                throw new InvalidArgumentException('پنل محصول ویرانت ثابت است و قیمت فروش آن هنگام فعال‌سازی باید مثبت باشد.');
+        }
         db_query($pdo,$sql.$where,array_merge($args,array_values($ids)));
         $pdo->commit();
         return count($ids);

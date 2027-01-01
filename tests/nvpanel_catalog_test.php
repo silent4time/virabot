@@ -177,6 +177,29 @@ $reply = ['status' => 200, 'body' => json_encode($ok, JSON_UNESCAPED_UNICODE), '
 check(run('c800 19', '', 'nvpanel_product_map') && nvid(75) === '19' && str_contains(last()['text'], 'زیان'), 'manual mapping warns with catalog');
 check(run('c716 77', '', 'nvpanel_product_map') && nvid(74) === '77' && str_contains(last()['text'], 'در فهرست فعلی درگاه نیست'), 'manual mapping notes unknown id');
 
+// Import should not overwrite manually mapped products, prices or local visibility.
+$pdo->exec("ALTER TABLE marzban_panel ADD COLUMN id INTEGER DEFAULT 1;
+ ALTER TABLE marzban_panel ADD COLUMN default_category TEXT DEFAULT 'VPN';
+ ALTER TABLE product ADD COLUMN Service_time TEXT;
+ ALTER TABLE product ADD COLUMN Volume_constraint TEXT;
+ ALTER TABLE product ADD COLUMN agent TEXT;
+ ALTER TABLE product ADD COLUMN category TEXT;
+ ALTER TABLE product ADD COLUMN one_buy_status TEXT;
+ ALTER TABLE product ADD COLUMN hide_panel TEXT;
+ ALTER TABLE product ADD COLUMN data_limit_reset TEXT;
+ ALTER TABLE product ADD COLUMN nv_wholesale INTEGER;
+ ALTER TABLE product ADD COLUMN nv_imported INTEGER DEFAULT 0;
+ ALTER TABLE product ADD COLUMN vb_enabled INTEGER DEFAULT 1");
+check(run(NV_IMPORT_BTN),'product import handled');
+$import=$pdo->query("SELECT * FROM product WHERE nv_product_id='11'")->fetch(PDO::FETCH_ASSOC);
+check($import && !$import['vb_enabled'] && $import['category']==='VPN' && (int)$import['Service_time']===30 && (int)$import['nv_wholesale']===200000,'new imported product is hidden');
+$pdo->exec("UPDATE product SET price_product='350000', vb_enabled=1 WHERE nv_product_id='11'");
+$ok['products'][0]['name']='updated';
+$reply['body']=json_encode($ok);
+check(run(NV_IMPORT_BTN) && (int)$pdo->query("SELECT COUNT(*) FROM product")->fetchColumn()===4,'no duplicate imports');
+check((bool)$pdo->query("SELECT 1 FROM product WHERE name_product='updated' AND price_product='350000' AND vb_enabled=1")->fetchColumn(),'local price and visibility survive');
+check((bool)$pdo->query("SELECT 1 FROM product WHERE id=75 AND name_product='Cheap'")->fetchColumn(),'manual map preserved');
+
 // non-admin
 $adminrulecheck = ['rule' => 'support'];
 check(!run(NV_CATALOG_BTN) && !run('', 'nvcat_r'), 'non-administrator ignored');

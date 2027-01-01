@@ -1440,7 +1440,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $mainvolume = $mainvolume[$user['agent']];
     $maxvolume = json_decode($marzban_list_get['maxvolume'], true);
     $maxvolume = $maxvolume[$user['agent']];
-    $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :service_location OR Location = '/all') AND agent = :agent AND one_buy_status = '0'");
+    $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :service_location OR Location = '/all') AND agent = :agent AND one_buy_status = '0'");
     $stmt->execute([
         ':service_location' => $marzban_list_get['name_panel'],
         ':agent' => $user['agent'],
@@ -1462,7 +1462,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         return;
     }
     if ($setting['statuscategory'] == "offcategory") {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :service_location OR Location = '/all') AND agent = :agent AND one_buy_status = '0'");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :service_location OR Location = '/all') AND agent = :agent AND one_buy_status = '0'");
         $stmt->execute([
             ':service_location' => $nameloc['Service_location'],
             ':agent' => $user['agent'],
@@ -1531,7 +1531,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     $monthenumber = $dataget[1];
     $userdate = json_decode($user['Processing_value'], true);
     $nameloc = select("invoice", "*", "id_invoice", $userdate['id_invoice'], "select");
-    $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :service_location OR Location = '/all') AND agent = :agent AND Service_time = :monthe AND one_buy_status = '0'");
+    $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :service_location OR Location = '/all') AND agent = :agent AND Service_time = :monthe AND one_buy_status = '0'");
     $stmt->execute([
         ':service_location' => $nameloc['Service_location'],
         ':agent' => $user['agent'],
@@ -1623,7 +1623,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $product['Volume_constraint'] = $userdate['volume'];
         step("home", $from_id);
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :service_location OR Location = '/all') AND agent = :agent AND code_product = :code_product");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :service_location OR Location = '/all') AND agent = :agent AND code_product = :code_product");
         $stmt->execute([
             ':service_location' => $nameloc['Service_location'],
             ':agent' => $user['agent'],
@@ -1723,11 +1723,12 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $info_product['Service_time'] = $userdate['time'];
         $info_product['Volume_constraint'] = $userdate['data_limit'];
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE code_product = :code_product AND (Location = :Location or Location = '/all') LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND code_product = :code_product AND (Location = :Location or Location = '/all') LIMIT 1");
         $stmt->bindParam(':code_product', $userdate['code_product'], PDO::PARAM_STR);
         $stmt->bindParam(':Location', $marzban_list_get['name_panel'], PDO::PARAM_STR);
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
+    if(!$info_product){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
     }
     $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
     $info_product['price_product'] = $info_product['price_product'] - $result;
@@ -1797,7 +1798,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
         $prodcut['Volume_constraint'] = $userdata['data_limit'];
         $prodcut['inbounds'] = $marzban_list_get['inboundid'];
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :service_location OR Location = '/all') AND agent = :agent AND code_product = :code_product");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :service_location OR Location = '/all') AND agent = :agent AND code_product = :code_product");
         $stmt->execute([
             ':service_location' => $nameloc['Service_location'],
             ':agent' => $user['agent'],
@@ -3705,7 +3706,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
                     sendmessage($from_id, $textbotlang['extracted']['index_php']['selectCategory'], KeyboardCategory($location, $user['agent'], $backuser), 'HTML');
                 }
             } else {
-                $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
+                $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
                 $marzban_list_get = select("marzban_panel", "*", "name_panel", $location, "select");
                 $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
                 if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
@@ -3837,7 +3838,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         if ($pickedCategory === '__other__' && function_exists('virabot_other_product_query')) {
             [$query, $vbParams] = virabot_other_product_query($location, $user['agent']);
         } else {
-            $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
+            $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
             $vbParams = [$location, $user['agent'], $pickedCategory];
         }
         $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
@@ -3851,7 +3852,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
             $marzban_list_get = select("marzban_panel", "*", "name_panel", $location, "select");
             Editmessagetext($from_id, $message_id, $textbotlang['extracted']['index_php']['selectCategory'], KeyboardCategory($location, $user['agent'], "buybacktow"));
         } else {
-            $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
+            $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
             $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
             if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
                 $datakeyboard = "prodcutservices_";
@@ -3901,7 +3902,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
             return;
         }
         $categorynames = $vbCatRow['remark'];
-        $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
+        $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
         $vbParams = [$userdate['name_panel'], $user['agent'], $categorynames];
         if ($vbMonth !== null) {
             $query .= " AND Service_time = ?";
@@ -3938,7 +3939,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         }
         Editmessagetext($from_id, $message_id, $textbotlang['extracted']['index_php']['selectCategory'], KeyboardCategory($marzban_list_get['name_panel'], $user['agent'], $back));
     } else {
-        $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '{$userdate['name_panel']}' OR Location = '/all') AND agent= '{$user['agent']}' AND Service_time = '$monthenumber'";
+        $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '{$userdate['name_panel']}' OR Location = '/all') AND agent= '{$user['agent']}' AND Service_time = '$monthenumber'";
         $marzban_list_get = select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
         $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
         if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
@@ -4075,7 +4076,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['Service_time'] = $parts[1];
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
     } else {
-        $info_product = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
+        $info_product = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
         $info_product->bindValue(':code_product', $loc, PDO::PARAM_STR);
         $info_product->bindValue(':location', $userdate['name_panel'], PDO::PARAM_STR);
         $info_product->execute();
@@ -4150,7 +4151,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
         $info_product['data_limit_reset'] = "no_reset";
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
         $stmt->execute([
             ':code_product' => $user['Processing_value_one'],
             ':location' => $userdate['name_panel']
@@ -4487,11 +4488,12 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         sendmessage($from_id, $textbotlang['extracted']['index_php']['purchaseRestartFromStart'], $keyboard, 'HTML');
         return;
     }
-    $stmt = $pdo->prepare("SELECT * FROM product WHERE code_product = :code_product AND (Location = :Location or Location = '/all') LIMIT 1");
+    $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND code_product = :code_product AND (Location = :Location or Location = '/all') LIMIT 1");
     $stmt->bindParam(':code_product', $user['Processing_value_one'], PDO::PARAM_STR);
     $stmt->bindParam(':Location', $userdate['name_panel'], PDO::PARAM_STR);
     $stmt->execute();
     $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
+    if(!$info_product){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
     if (!in_array($text, $SellDiscount)) {
         sendmessage($from_id, $textbotlang['users']['Discount']['notcode'], $backuser, 'HTML');
@@ -4549,11 +4551,12 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['Service_time'] = $parts[1];
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
         $stmt->bindValue(':code_product', $user['Processing_value_one'], PDO::PARAM_STR);
         $stmt->bindValue(':location', $userdate['name_panel'], PDO::PARAM_STR);
         $stmt->execute();
         $info_product = $stmt->fetch(PDO::FETCH_ASSOC);
+    if(!$info_product){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
     }
     $result = ($SellDiscountlimit['price'] / 100) * $info_product['price_product'];
 
@@ -4633,7 +4636,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
     } else {
         $statuscustom = false;
     }
-    $query = "SELECT * FROM product WHERE (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
+    $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
     Editmessagetext($from_id, $message_id, $textbotlang['users']['sell']['serviceSelect'], KeyboardProduct($marzban_list_get['name_panel'], $query, $user['pricediscount'], $datakeyboard, $statuscustom, "backuser", null, "customsellvolumeom"));
 } elseif ($datain == "customsellvolumeom") {
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
@@ -4743,7 +4746,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['Service_time'] = $parts[1];
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
     } else {
-        $__q8 = $pdo->prepare("SELECT * FROM product WHERE code_product = ? AND (Location = ? or Location = '/all') LIMIT 1");
+        $__q8 = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND code_product = ? AND (Location = ? or Location = '/all') LIMIT 1");
         $__q8->bindValue(1, $loc, PDO::PARAM_STR);
         $__q8->bindValue(2, $user['Processing_value'], PDO::PARAM_STR);
         $__q8->execute();
@@ -4778,7 +4781,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
         $info_product['data_limit_reset'] = "no_reset";
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
         $stmt->bindValue(':code_product', $user['Processing_value_one'], PDO::PARAM_STR);
         $stmt->bindValue(':location', $user['Processing_value'], PDO::PARAM_STR);
         $stmt->execute();
@@ -6467,11 +6470,11 @@ if (preg_match('/^sendresidcart-(.*)/', $datain, $dataget)) {
     $agentUser = (isset($user['agent']) && $user['agent'] !== '') ? $user['agent'] : 'f';
     $productsTariff = [];
     try {
-        $stmtTariff = $pdo->prepare("SELECT name_product, price_product, Volume_constraint, Service_time, Location, max_users, category, one_buy_status FROM product WHERE agent = ? AND " . virabot_live_panel_location_sql() . " AND (one_buy_status = '0' OR one_buy_status IS NULL) ORDER BY Location ASC, CAST(price_product AS DECIMAL(15,2)) ASC");
+        $stmtTariff = $pdo->prepare("SELECT name_product, price_product, Volume_constraint, Service_time, Location, max_users, category, one_buy_status FROM product WHERE product.vb_enabled=1 AND agent = ? AND " . virabot_live_panel_location_sql() . " AND (one_buy_status = '0' OR one_buy_status IS NULL) ORDER BY Location ASC, CAST(price_product AS DECIMAL(15,2)) ASC");
         $stmtTariff->execute([$agentUser]);
         $productsTariff = $stmtTariff->fetchAll(PDO::FETCH_ASSOC);
         if (empty($productsTariff)) {
-            $productsTariff = $pdo->query("SELECT name_product, price_product, Volume_constraint, Service_time, Location, max_users, category, one_buy_status FROM product WHERE agent = 'f' AND " . virabot_live_panel_location_sql() . " AND (one_buy_status = '0' OR one_buy_status IS NULL) ORDER BY Location ASC, CAST(price_product AS DECIMAL(15,2)) ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $productsTariff = $pdo->query("SELECT name_product, price_product, Volume_constraint, Service_time, Location, max_users, category, one_buy_status FROM product WHERE product.vb_enabled=1 AND agent = 'f' AND " . virabot_live_panel_location_sql() . " AND (one_buy_status = '0' OR one_buy_status IS NULL) ORDER BY Location ASC, CAST(price_product AS DECIMAL(15,2)) ASC")->fetchAll(PDO::FETCH_ASSOC);
         }
         // سورت قطعی داخل هر پنل بر اساس قیمت عددی
         usort($productsTariff, function ($a, $b) {
@@ -7392,7 +7395,7 @@ if (isset($update['message']['successful_payment'])) {
     }
     $location = $location['name_panel'];
     update("user", "Processing_value", $location, "id", $from_id);
-    $query = "SELECT * FROM product WHERE (Location = '$location' OR Location = '/all') AND agent= '{$user['agent']}'";
+    $query = "SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = '$location' OR Location = '/all') AND agent= '{$user['agent']}'";
     $marzban_list_get = select("marzban_panel", "*", "code_panel", $location, "select");
     $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
     if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
@@ -7410,13 +7413,14 @@ if (isset($update['message']['successful_payment'])) {
     deletemessage($from_id, $message_id);
     $codeproduct = $dataget[1];
     $username = $dataget[2];
-    $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :processing_value OR Location = '/all') AND agent = :agent AND code_product = :code_product");
+    $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :processing_value OR Location = '/all') AND agent = :agent AND code_product = :code_product");
     $stmt->execute([
         ':processing_value' => $user['Processing_value'],
         ':agent' => $user['agent'],
         ':code_product' => $codeproduct,
     ]);
     $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
+    if(!$prodcut){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
     if ($prodcut == false) {
         sendmessage($from_id, $textbotlang['users']['erroroccurred'], $keyboard, 'html');
         return;
@@ -7433,13 +7437,14 @@ if (isset($update['message']['successful_payment'])) {
     $codeproduct = $dataget[1];
     $usernamePanelExtends = $dataget[2];
     deletemessage($from_id, $message_id);
-    $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :processing_value OR Location = '/all') AND agent = :agent AND code_product = :code_product");
+    $stmt = $pdo->prepare("SELECT * FROM product WHERE product.vb_enabled=1 AND (Location = :processing_value OR Location = '/all') AND agent = :agent AND code_product = :code_product");
     $stmt->execute([
         ':processing_value' => $user['Processing_value'],
         ':agent' => $user['agent'],
         ':code_product' => $codeproduct,
     ]);
     $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
+    if(!$prodcut){sendmessage($from_id,'این محصول در دسترس نیست.',null,'HTML');return;}
     $marzban_list_get = select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
     $DataUserOut = $ManagePanel->DataUser($marzban_list_get['name_panel'], $usernamePanelExtends);
     if ($DataUserOut['status'] == "Unsuccessful") {

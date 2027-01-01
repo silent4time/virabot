@@ -12,6 +12,8 @@ function eylan_request($method, $endpoint, $panel, $body = null)
     if (!is_array($panel) || empty($panel['url_panel'])) {
         return ['success' => false, 'error' => 'Invalid panel', 'http_code' => 0];
     }
+    $probe=$endpoint==='/api/v1/users/stats';
+    if($probe && parse_url($panel['url_panel'],PHP_URL_SCHEME)!=='https')return ['success'=>false,'http_code'=>0];
     $url = rtrim($panel['url_panel'], '/') . $endpoint;
     $ch = curl_init();
     $opts = [
@@ -19,8 +21,8 @@ function eylan_request($method, $endpoint, $panel, $body = null)
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => 30,
         CURLOPT_CONNECTTIMEOUT => 12,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => false,
+        CURLOPT_SSL_VERIFYPEER => $probe,
+        CURLOPT_SSL_VERIFYHOST => $probe?2:0,
         CURLOPT_HTTPHEADER => [
             'Accept: application/json',
             'Content-Type: application/json',

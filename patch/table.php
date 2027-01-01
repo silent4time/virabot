@@ -537,7 +537,11 @@ try {
         addFieldToTable("product", "agent", "f", "varchar(50)");
         addFieldToTable("product", "max_users", "1", "VARCHAR(20)");
         addFieldToTable("product", "code_product", null, "varchar(50)");
-        addFieldToTable("product", "nv_product_id", null, "VARCHAR(64)");
+    }
+    foreach(['nv_product_id'=>'VARCHAR(64) NULL','vb_enabled'=>'TINYINT NOT NULL DEFAULT 1','nv_wholesale'=>'BIGINT NULL','nv_imported'=>'TINYINT NOT NULL DEFAULT 0'] as $column=>$definition){
+        if(!$pdo->query("SHOW COLUMNS FROM product LIKE '$column'")->fetch()){
+            $pdo->exec("ALTER TABLE product ADD COLUMN $column $definition");
+        }
     }
 } catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
