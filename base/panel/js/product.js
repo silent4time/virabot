@@ -2,7 +2,9 @@ window.openEditModal = function (p) {
     document.getElementById('edit_enabled').checked = Number(p.vb_enabled) === 1;
     document.getElementById('edit_id').value = p.id || '';
     document.getElementById('edit_name').value = p.name_product || '';
-    document.getElementById('edit_price').value = p.price_product || '';
+    document.getElementById('edit_price').value = p.price_product ?? '';
+    document.getElementById('edit_renew').value = p.renew_price ?? '';
+    document.getElementById('edit_price').form.dataset.wholesale = p.nv_wholesale ?? '';
     document.getElementById('edit_volume').value = p.Volume_constraint || '';
     document.getElementById('edit_time').value = p.Service_time || '';
     const category = document.getElementById('edit_cat');
@@ -25,3 +27,11 @@ window.openEditModal = function (p) {
 
     openModal('editModal');
 };
+
+document.getElementById('edit_price').form.addEventListener('submit',function(e){
+    const floor=Number(this.dataset.wholesale);
+    const buy=Number(this.elements.price_product.value);
+    const renew=Number(this.elements.renew_price.value||buy);
+    if(floor>0 && Math.min(buy,renew)<floor &&
+        !confirm('قیمت خرید یا تمدید کمتر از عمده است. ذخیره شود؟'))e.preventDefault();
+});

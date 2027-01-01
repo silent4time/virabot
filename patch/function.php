@@ -343,7 +343,7 @@ function mv_go_admin_previous($from_id, $step)
 
     // فیلدهای ویرایش محصول → منوی ویرایش همان محصول
     $to_product_edit = [
-        'change_price', 'change_time', 'change_volume', 'change_max_users',
+        'change_price', 'change_renew_price', 'change_time', 'change_volume', 'change_max_users',
         'change_note', 'change_categroy', 'change_name', 'change_type_agent',
         'change_reset_data', 'change_loc_data', 'change_val', 'get_max_users',
     ];
@@ -1357,12 +1357,16 @@ function DirectPayment($order_id, $image = 'images.jpg')
         }
         $service_other = json_decode($service_other['value'], true);
         $codeproduct = $service_other['code_product'];
-        $stmt = $pdo->prepare("SELECT * FROM invoice WHERE username = ? AND id_user = ? LIMIT 1");
-        $stmt->execute([$usernamepanel, $Balance_id['id']]);
-        $nameloc = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($nameloc == false) {
-            $nameloc = select("invoice", "*", "username", $usernamepanel, "select");
+        $args=[$usernamepanel,$Balance_id['id']];
+        $where='username=? AND id_user=?';
+        if(isset($service_other['invoice_id'])){
+            $where.=' AND id_invoice=?';
+            $args[]=$service_other['invoice_id'];
         }
+        $stmt=$pdo->prepare("SELECT * FROM invoice WHERE $where LIMIT 2");
+        $stmt->execute($args);
+        $matches=$stmt->fetchAll(PDO::FETCH_ASSOC);
+        $nameloc=count($matches)===1?$matches[0]:false;
         $marzban_list_get = $nameloc ? select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select") : false;
         if ($nameloc == false || $marzban_list_get == false) {
             update("service_other", "status", "unpaid", "id", $data_order['id']);
@@ -1379,6 +1383,11 @@ function DirectPayment($order_id, $image = 'images.jpg')
             $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :mp2 OR Location = '/all') AND agent= :mp3 AND code_product = :mp4");
             $stmt->execute([':mp2' => $nameloc['Service_location'], ':mp3' => $Balance_id['agent'], ':mp4' => $codeproduct]);
             $prodcut = $stmt->fetch(PDO::FETCH_ASSOC);
+            if(!$prodcut){
+                update("service_other","status","unpaid","id",$data_order['id']);
+                return false;
+            }
+            $prodcut['price_product']=$data_order['price'];
         }
         if ($nameloc['name_product'] == $textbotlang['hardcoded']['testServiceNameFn']) {
             update("invoice", "name_product", $prodcut['name_product'], "id_invoice", $nameloc['id_invoice']);
@@ -2699,6 +2708,27 @@ function virabot_other_enabled()
 }
 
 /** SQL condition: product (alias $a) has no usable category. */
+function vb_renew_price(array $product){
+    return ($product['renew_price']??'')==='' ? $product['price_product'] : $product['renew_price'];
+}
+
+function vb_current_plan(PDO $pdo,array $invoice,string $agent): ?string {
+    $q=$pdo->prepare("SELECT value FROM service_other WHERE username=? AND id_user=? AND type='extend_user' AND status='paid' ORDER BY id DESC LIMIT 1");
+    $q->execute([$invoice['username'],$invoice['id_user']]);
+    $last=json_decode((string)$q->fetchColumn(),true);
+    $prior=$last['code_product']??'';
+    $byCode=$prior!=='' && (!isset($last['invoice_id']) || (string)$last['invoice_id']===(string)$invoice['id_invoice']);
+    $field=$byCode?'code_product':'name_product';
+    $q=$pdo->prepare("SELECT code_product FROM product WHERE $field=? AND agent=? AND (Location=? OR Location='/all') AND vb_enabled=1 AND one_buy_status='0' LIMIT 2");
+    $q->execute([$byCode?$prior:$invoice['name_product'],$agent,$invoice['Service_location']]);
+    $codes=$q->fetchAll(PDO::FETCH_COLUMN);
+    return count($codes)===1?(string)$codes[0]:null;
+}
+
+function vb_same_plan(array $panel): bool {
+    return !empty($panel['renew_same_only']) || ($panel['type']??'')==='nvpanel';
+}
+
 function virabot_other_cond($a = 'p')
 {
     return "$a.vb_enabled=1 AND ($a.category IS NULL OR $a.category = '' OR NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark = $a.category))";

@@ -952,6 +952,7 @@ $paymentom = json_encode([
 ]);
 $change_product = json_encode([
     'keyboard' => [
+        [['text'=>'قیمت تمدید محصول']],
         [['text'=>'فعال‌سازی محصول'],['text'=>'غیرفعال‌سازی محصول']],
         [['text' => $textbotlang['keyboard']['price']], ['text' => $textbotlang['keyboard']['volume']], ['text' => $textbotlang['keyboard']['time']]],
         [['text' => $textbotlang['keyboard']['productName']], ['text' => $textbotlang['keyboard']['userType']]],

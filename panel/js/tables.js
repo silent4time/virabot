@@ -95,7 +95,18 @@
     const amount=field?.selectedOptions?.[0]?.textContent??field?.value;
     const message=action.value==='delete'?'حذف قطعی '+n+' محصول؟ این کار برگشت‌پذیر نیست.':
       action.selectedOptions[0].textContent+' برای '+n+' محصول به «'+amount+'» تغییر کند؟';
-    if(!n||!confirm(message))e.preventDefault();
+    const prompt=action.value==='inherit'?'قیمت تمدید مستقل '+n+' محصول پاک و برابر خرید شود؟':message;
+    let warning='';
+    if(['price','renew','price_pct','renew_pct','inherit'].includes(action.value)){
+      const val=Number((amount||'').replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)&15)));
+      const low=selected().filter(({dataset:d})=>{
+        const base=Number(action.value==='renew_pct'?d.renew:d.buy);
+        const next=action.value==='inherit'?base:action.value.endsWith('_pct')?Math.round(base*(100+val)/100):val;
+        return next<Number(d.cost);
+      });
+      if(low.length)warning='\n⚠ قیمت جدید '+low.length+' محصول کمتر از عمده است.';
+    }
+    if(!n||!confirm(prompt+warning))e.preventDefault();
     else form.elements.confirmed.value=String(n);
   };
   refresh();

@@ -538,7 +538,10 @@ try {
         addFieldToTable("product", "max_users", "1", "VARCHAR(20)");
         addFieldToTable("product", "code_product", null, "varchar(50)");
     }
-    foreach(['nv_product_id'=>'VARCHAR(64) NULL','vb_enabled'=>'TINYINT NOT NULL DEFAULT 1','nv_wholesale'=>'BIGINT NULL','nv_imported'=>'TINYINT NOT NULL DEFAULT 0'] as $column=>$definition){
+    if(!$pdo->query("SHOW COLUMNS FROM marzban_panel LIKE 'renew_same_only'")->fetch()){
+        $pdo->exec("ALTER TABLE marzban_panel ADD COLUMN renew_same_only TINYINT NOT NULL DEFAULT 0");
+    }
+    foreach(['renew_price'=>'BIGINT UNSIGNED NULL','nv_product_id'=>'VARCHAR(64) NULL','vb_enabled'=>'TINYINT NOT NULL DEFAULT 1','nv_wholesale'=>'BIGINT NULL','nv_imported'=>'TINYINT NOT NULL DEFAULT 0'] as $column=>$definition){
         if(!$pdo->query("SHOW COLUMNS FROM product LIKE '$column'")->fetch()){
             $pdo->exec("ALTER TABLE product ADD COLUMN $column $definition");
         }

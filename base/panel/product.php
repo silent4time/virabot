@@ -18,6 +18,12 @@ $categories=db_fetchAll($pdo,'SELECT id,remark,vb_enabled FROM category ORDER BY
 $categoryNames=array_column($categories,'remark','id');
 if($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['add','edit'],true)){
   csrf_check_post();
+  $renew=trim((string)($_POST['renew_price']??''));
+  if(($renew!==''&&!preg_match('/^\d{1,12}$/D',$renew))||!preg_match('/^\d{1,12}$/D',(string)($_POST['price_product']??''))){
+    flash('error','مبلغ را به تومان و با حداکثر ۱۲ رقم وارد کنید.');
+    header('Location: product.php');exit;
+  }
+  $renew=$renew===''?null:(int)$renew;
   $category=$_POST['cetegory_product']??null;
   if($category!=='' && !in_array($category,$categoryNames,true)){
     $existing=$_POST['action']==='edit'?db_fetch($pdo,'SELECT category FROM product WHERE id=?',[(int)($_POST['edit_id']??0)]):null;
@@ -46,8 +52,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add')
   try {
     db_query(
       $pdo,
-      "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status,vb_enabled) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0',?)",
-      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category,isset($_POST['sale_enabled'])?1:0]
+      "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status,vb_enabled,renew_price) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0',?,?)",
+      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category,isset($_POST['sale_enabled'])?1:0,$renew]
     );
     flash('success', $textbotlang['panel']['productAddedPrefix'] . $name . $textbotlang['panel']['productAddedSuffix']);
   } catch (Exception $e) {
@@ -70,8 +76,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
     try {
       db_query(
         $pdo,
-        "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=?,vb_enabled=? WHERE id=?",
-        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, isset($_POST['sale_enabled'])?1:0, $pid]
+        "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=?,vb_enabled=?,renew_price=? WHERE id=?",
+        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, isset($_POST['sale_enabled'])?1:0, $renew, $pid]
       );
       flash('success', $textbotlang['panel']['productEdited']);
     } catch (Exception $e) {
@@ -156,12 +162,14 @@ include __DIR__ . '/inc/layout_head.php';
       <input type="hidden" name="confirmed" value="">
       <output aria-live="polite">۰ انتخاب‌شده</output>
       <label>عملیات گروهی<select name="operation" class="select" required>
-        <option value="">انتخاب عملیات</option><option value="price">قیمت (تومان)</option>
+        <option value="">انتخاب عملیات</option><option value="price">قیمت خرید</option>
+        <option value="renew">قیمت تمدید</option><option value="price_pct">تغییر درصدی خرید</option>
+        <option value="renew_pct">تغییر درصدی تمدید</option><option value="inherit">تمدید برابر خرید</option>
         <option value="category">دسته‌بندی</option><option value="volume">حجم (گیگابایت)</option>
         <option value="days">مدت (روز)</option><option value="panel">پنل</option><option value="enabled">وضعیت فروش</option><option value="delete">حذف گروهی</option>
       </select></label>
-      <?php foreach(['price'=>'قیمت جدید به تومان','volume'=>'حجم جدید به گیگابایت','days'=>'مدت جدید به روز'] as $field=>$caption): ?>
-      <label data-bulk="<?= $field ?>" hidden><?= $caption ?><input disabled required class="input" name="<?= $field ?>" inputmode="numeric" maxlength="<?= $field==='price'?12:6 ?>"></label>
+      <?php foreach(['price'=>'خرید (تومان)','renew'=>'تمدید (تومان)','price_pct'=>'درصد خرید (مثلاً ۱۰- یا ۱۵)','renew_pct'=>'درصد تمدید (مثلاً ۱۰- یا ۱۵)','volume'=>'حجم جدید به گیگابایت','days'=>'مدت جدید به روز'] as $field=>$caption): ?>
+      <label data-bulk="<?= $field ?>" hidden><?= $caption ?><input disabled required class="input" name="<?= $field ?>" dir="ltr" inputmode="<?= str_ends_with($field,'_pct')?'text':'numeric' ?>" maxlength="<?= in_array($field,['price','renew'])?12:6 ?>"></label>
       <?php endforeach; ?>
       <label data-bulk="enabled" hidden>وضعیت فروش<select name="enabled" required disabled class="select"><option value="">انتخاب کنید</option><option value="1">فعال</option><option value="0">غیرفعال</option></select></label>
       <label data-bulk="category" hidden>دستهٔ جدید<select class="select" name="category" required disabled>
@@ -182,7 +190,7 @@ include __DIR__ . '/inc/layout_head.php';
             <th><input type="checkbox" id="select-products" aria-label="انتخاب تمام محصولات قابل مشاهده"></th>
             <th>#</th>
             <th><?= $textbotlang['panel']['productColPrice'] ?></th>
-            <th><?= $textbotlang['panel']['productColActions'] ?></th>
+            <th>قیمت خرید</th><th>قیمت تمدید</th>
             <th><?= $textbotlang['panel']['productNoProductFound'] ?></th>
             <th><?= $textbotlang['panel']['productNoProductYet'] ?></th>
             <th><?= $textbotlang['panel']['productAddProductTitle'] ?></th>
@@ -195,10 +203,15 @@ include __DIR__ . '/inc/layout_head.php';
           <?php $i = 1;
           foreach ($products as $p): ?>
             <tr>
-              <td><input type="checkbox" form="product-bulk" class="product-select" name="ids[]" value="<?= (int)$p['id'] ?>" aria-label="انتخاب <?= htmlspecialchars($p['name_product']??'',ENT_QUOTES) ?>"></td>
+              <td><input type="checkbox" form="product-bulk" class="product-select" data-buy="<?= (int)$p['price_product'] ?>" data-renew="<?= (int)($p['renew_price']??$p['price_product']) ?>" data-cost="<?= (int)($p['nv_wholesale']??0) ?>" name="ids[]" value="<?= (int)$p['id'] ?>" aria-label="انتخاب <?= htmlspecialchars($p['name_product']??'',ENT_QUOTES) ?>"></td>
               <td class="cf"><?= $i++ ?></td>
               <td class="cs"><?= htmlspecialchars($p['name_product'] ?? '') ?><?php if(!empty($p['nv_imported'])): ?><br><small>ویرانت · عمده <?= $p['nv_wholesale']===null?'نامشخص':number_format((int)$p['nv_wholesale']).' تومان' ?></small><?php endif ?></td>
               <td class="cn cs"><?= number_format((int) ($p['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['productFieldServiceDays'] ?></span></td>
+              <?php $rp=$p['renew_price']??$p['price_product']??0; ?>
+              <td class="cn" data-sort-value="<?= (int)$rp ?>"><?= number_format((int)$rp) ?> ت
+                <?php if(!isset($p['renew_price'])): ?><br><small>برابر خرید</small><?php endif ?>
+                <?php if(isset($p['nv_wholesale']) && min((int)$p['price_product'],(int)$rp)<(int)$p['nv_wholesale']): ?><br><strong style="color:var(--ac)">⚠ کمتر از عمده</strong><?php endif ?>
+              </td>
               <td class="cn"><?= htmlspecialchars($p['Volume_constraint'] ?? '—') ?> <span class="cf">GB</span></td>
               <td class="cn"><?= htmlspecialchars($p['Service_time'] ?? '—') ?> <span class="cf"><?= $textbotlang['panel']['productFieldPriceToman'] ?></span></td>
               <td class="cf"><?= htmlspecialchars(trunc($p['Location'] ?? '—', 16)) ?><?php if (($p['Location'] ?? '') !== '/all' && !in_array((string) ($p['Location'] ?? ''), $livePanelNames, true)): ?> <span title="پنل این محصول حذف شده است" style="color:#c0392b">⚠️ پنل حذف‌شده</span><?php endif; ?></td>
@@ -245,8 +258,13 @@ include __DIR__ . '/inc/layout_head.php';
             <input type="text" name="name_product" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['productNameExample']) ?>" required>
           </div>
           <div class="field">
-            <label><?= $textbotlang['panel']['productSaveBtn'] ?></label>
-            <input type="number" name="price_product" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['productZeroValue']) ?>" min="0">
+            <label>قیمت خرید (تومان)</label>
+            <input type="number" name="price_product" class="input" min="0" max="999999999999" required>
+          </div>
+          <div class="field">
+            <label>قیمت تمدید (تومان)</label>
+            <input type="number" name="renew_price" class="input" min="0" max="999999999999" placeholder="خالی = قیمت خرید" >
+            <small>صفر یعنی تمدید رایگان.</small>
           </div>
           <div class="field">
             <label><?= $textbotlang['panel']['productVolumeGbSuffix'] ?></label>
@@ -313,8 +331,13 @@ include __DIR__ . '/inc/layout_head.php';
             <input type="text" name="name_product" id="edit_name" class="input" required>
           </div>
           <div class="field">
-            <label><?= $textbotlang['panel']['productDetailVolume'] ?></label>
-            <input type="number" name="price_product" id="edit_price" class="input" min="0">
+            <label>قیمت خرید (تومان)</label>
+            <input type="number" name="price_product" class="input" min="0" max="999999999999" required id="edit_price">
+          </div>
+          <div class="field">
+            <label>قیمت تمدید (تومان)</label>
+            <input type="number" name="renew_price" class="input" min="0" max="999999999999" placeholder="خالی = قیمت خرید" id="edit_renew" >
+            <small>صفر یعنی تمدید رایگان.</small>
           </div>
           <div class="field">
             <label><?= $textbotlang['panel']['productVolumeGbSuffix'] ?></label>
@@ -363,7 +386,7 @@ include __DIR__ . '/inc/layout_head.php';
   </div>
 </div>
 
-<script src="js/product.js?v=605"></script>
+<script src="js/product.js?v=606"></script>
 <?php if(isset($_GET['add'])): ?><script>window.addEventListener('DOMContentLoaded',()=>openModal('addModal'))</script><?php endif; ?>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

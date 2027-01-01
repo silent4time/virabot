@@ -815,12 +815,11 @@ function connectix_sync_products($namepanel)
         if ($existingRows) {
             try {
                 // A category set by the admin is kept; only empty / legacy automatic values are replaced.
-                $st = $pdo->prepare("UPDATE product SET name_product=:n, price_product=:p, Volume_constraint=:v, Service_time=:t,
+                $st = $pdo->prepare("UPDATE product SET name_product=:n, Volume_constraint=:v, Service_time=:t,
                     category = IF(category IS NULL OR category = '' OR category = :legacy, :c, category), max_users=:m
                     WHERE note = :note AND Location = :loc");
                 $st->execute([
                     ':n' => $title,
-                    ':p' => $price,
                     ':v' => $vol,
                     ':t' => $days,
                     ':legacy' => 'کانکتیکس',

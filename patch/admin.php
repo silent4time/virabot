@@ -3536,10 +3536,31 @@ $cfgBody2 = preg_replace(
     }
     $count_invoice = select("invoice", "*", "name_product", $info_product['name_product'], "count");
     $infoproduct = sprintf($textbotlang['Admin']['adminphp']['msg_user_price_volume'], $info_product['name_product'], htmlspecialchars((string) ($info_product['code_product'] ?? ''), ENT_QUOTES, 'UTF-8'), $info_product['price_product'], $info_product['Volume_constraint'], $info_product['Location'], $info_product['Service_time'], $info_product['agent'], $info_product['data_limit_reset'], $info_product['note'], $info_product['category'], $count_invoice);
+    $infoproduct.="\nقیمت تمدید: ".number_format((float)vb_renew_price($info_product)).' تومان'.(isset($info_product['renew_price'])?'':' (برابر خرید)');
+    if(isset($info_product['nv_wholesale']) && min(vb_renew_price($info_product),$info_product['price_product'])<$info_product['nv_wholesale'])$infoproduct.="\n⚠ قیمت خرید یا تمدید کمتر از عمده است.";
     $infoproduct.="\nوضعیت فروش: ".($info_product['vb_enabled']?'فعال':'غیرفعال');
     if(!empty($info_product['nv_imported']))$infoproduct.="\nعمدهٔ ویرانت: ".($info_product['nv_wholesale']===null?'نامشخص':number_format((int)$info_product['nv_wholesale']).' تومان');
     sendmessage($from_id, $infoproduct, $change_product, 'HTML');
     step('product_edit_flow', $from_id);
+} elseif ($user['step']==='product_edit_flow' && $adminrulecheck['rule']==='administrator' && $text==='قیمت تمدید محصول'){
+    sendmessage($from_id,'مبلغ تمدید را به تومان بفرستید. برای استفاده از قیمت خرید «برابر خرید» و برای تمدید رایگان ۰ بفرستید.',$backadmin,'HTML');
+    step('change_renew_price',$from_id);
+} elseif ($user['step']==='change_renew_price' && $adminrulecheck['rule']==='administrator'){
+    $amount=strtr(trim((string)$text),array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩',-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+    if($amount!=='برابر خرید'&&!preg_match('/^\d{1,12}$/D',$amount)){
+        sendmessage($from_id,'مبلغ معتبر یا «برابر خرید» را بفرستید.',$backadmin,'HTML');return;
+    }
+    $panel=select("marzban_panel","*","code_panel",$user['Processing_value_one'],"select");
+    $st=$pdo->prepare("SELECT * FROM product WHERE id=? AND agent=? AND (Location=? OR Location='/all')");
+    $st->execute([$user['Processing_value'],$user['Processing_value_tow'],$panel['name_panel']??'']);
+    $row=$st->fetch(PDO::FETCH_ASSOC);
+    if(!$row){sendmessage($from_id,'محصول پیدا نشد.',$shopkeyboard,'HTML');step('home',$from_id);return;}
+    $amount=$amount==='برابر خرید'?null:(int)$amount;
+    $pdo->prepare('UPDATE product SET renew_price=? WHERE id=?')->execute([$amount,$row['id']]);
+    $effective=$amount??$row['price_product'];
+    $warn=isset($row['nv_wholesale'])&&$effective<$row['nv_wholesale']?' ⚠ کمتر از عمده':'';
+    sendmessage($from_id,'قیمت تمدید ذخیره شد. '.number_format((float)$effective).' تومان'.$warn,$change_product,'HTML');
+    step('product_edit_flow',$from_id);
 } elseif ($user['step']==='product_edit_flow' && $adminrulecheck['rule']==='administrator' && in_array($text,['فعال‌سازی محصول','غیرفعال‌سازی محصول'],true)){
     $enabled=$text==='فعال‌سازی محصول'?1:0;
     $panel=select("marzban_panel","*","code_panel",$user['Processing_value_one'],"select");
@@ -3562,7 +3583,10 @@ $cfgBody2 = preg_replace(
     $stmt->bindParam(':Location', $panel['name_panel']);
     $stmt->bindParam(':agent', $user['Processing_value_tow']);
     $stmt->execute();
-    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ok_price_day'], $shopkeyboard, 'HTML');
+    $priceWarning=$pdo->prepare("SELECT nv_wholesale FROM product WHERE id=?");
+    $priceWarning->execute([$user['Processing_value']]);
+    $wholesale=$priceWarning->fetchColumn();
+    sendmessage($from_id, $textbotlang['Admin']['adminphp']['ok_price_day'].(is_numeric($wholesale)&&$text<$wholesale?' ⚠ کمتر از عمده':''), $shopkeyboard, 'HTML');
     step('home', $from_id);
 } elseif ($text == $textbotlang['keyboard']['note'] && $adminrulecheck['rule'] == "administrator") {
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_2'], $backadmin, 'HTML');
