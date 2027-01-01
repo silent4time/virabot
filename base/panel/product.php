@@ -90,11 +90,19 @@ $activeNav = 'product';
 include __DIR__ . '/inc/layout_head.php';
 ?>
 
-<form method="get" style="margin-bottom:1rem"><label>دسته‌بندی <select name="category" class="select">
+<form method="get" class="catalog-filter">
+<div class="catalog-choice">
+<label for="category-filter">دسته‌بندی</label>
+<select id="category-filter" name="category" class="select">
 <option value="0">همهٔ دسته‌ها</option><option value="-1" <?= $filter===-1?'selected':'' ?>>بدون دسته یا قدیمی</option>
 <?php foreach($categoryNames as $cid=>$title): ?><option value="<?= (int)$cid ?>" <?= $cid==$filter?'selected':'' ?>><?= htmlspecialchars($title) ?></option><?php endforeach; ?>
-</select></label> <button class="btn btn-ghost">نمایش</button>
-<?php if($navOwner): ?><a class="btn btn-ghost" href="categories.php">مدیریت دسته‌بندی‌ها</a><?php endif; ?></form>
+</select>
+</div>
+<div class="catalog-actions">
+<button class="btn btn-ghost">نمایش</button>
+<?php if($navOwner): ?><a class="btn btn-ghost" href="categories.php">مدیریت دسته‌بندی‌ها</a><?php endif; ?>
+</div>
+</form>
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:18px" class="fade-up">
   <div style="font-size:.85rem;color:var(--mute)"><?= count($products) ?> <?= $textbotlang['panel']['productsHeading'] ?></div>
   <button class="btn btn-primary" onclick="openModal('addModal')"><?= icon('plus', 14) ?> <?= $textbotlang['panel']['productAddProductBtn'] ?></button>

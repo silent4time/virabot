@@ -34,12 +34,56 @@
     note_product:'توضیح کوتاهی دربارهٔ ویژگی‌های محصول بنویسید.',
     q:'بخشی از نام یا شناسه را برای جست‌وجو وارد کنید.'
   };
-  const dialog=document.createElement('dialog');
-  dialog.id='field-guide';
-  dialog.setAttribute('aria-labelledby','guide-title');
-  dialog.innerHTML='<h3 id="guide-title"></h3><p></p><button type="button" class="btn btn-primary">بستن</button>';
-  dialog.querySelector('button').onclick=()=>dialog.close();
-  document.body.append(dialog);
+  const guide=document.createElement('aside');
+  guide.id='field-guide';
+  guide.hidden=true;
+  guide.setAttribute('role','status');
+  guide.innerHTML='<strong></strong><p></p>';
+  if(guide.showPopover)guide.popover='manual';
+  document.body.append(guide);
+  let anchor=null;
+  function closeGuide(){
+    if(!anchor)return;
+    anchor.setAttribute('aria-expanded','false');
+    anchor.removeAttribute('aria-describedby');
+    anchor=null;
+    guide.hidePopover?.();
+    guide.hidden=true;
+  }
+  function positionGuide(){
+    if(!anchor)return;
+    const r=anchor.getBoundingClientRect();
+    const w=document.documentElement.clientWidth,h=window.innerHeight;
+    if(!r.width||r.bottom<0||r.top>h||r.right<0||r.left>w)return closeGuide();
+    const gap=8;
+    const width=guide.offsetWidth,height=guide.offsetHeight;
+    const clamp=(n,max)=>Math.max(gap,Math.min(n,max-gap));
+    let x,y;
+    if(r.left>=width+2*gap||w-r.right>=width+2*gap){
+      x=r.left>=width+2*gap?r.left-width-gap:r.right+gap;
+      y=clamp(r.top+(r.height-height)/2,h-height);
+    }else{
+      x=clamp(r.left+(r.width-width)/2,w-width);
+      y=clamp(h-r.bottom>=height+2*gap||h-r.bottom>=r.top?r.bottom+gap:r.top-height-gap,h-height);
+    }
+    guide.style.left=x+'px';
+    guide.style.top=y+'px';
+  }
+  document.addEventListener('click',e=>{
+    if(anchor&&!guide.contains(e.target)&&!anchor.contains(e.target))closeGuide();
+  },true);
+  document.addEventListener('keydown',e=>{
+    if(anchor&&e.key==='Escape'){
+      e.preventDefault();
+      e.stopPropagation();
+      closeGuide();
+    }
+  },true);
+  window.addEventListener('scroll',positionGuide,true);
+  window.addEventListener('resize',positionGuide);
+  document.addEventListener('toggle',e=>{
+    if(anchor&&e.target.matches('details'))positionGuide();
+  },true);
   document.querySelectorAll('main input:not([type=hidden],[type=submit],[type=button]),main select,main textarea,.modal .field :is(input:not([type=hidden]),textarea,select)').forEach(field=>{
     const label=field.labels?.[0]||field.closest('.field')?.querySelector('label');
     const search=field.closest('.search-box');
@@ -50,9 +94,13 @@
     button.textContent='؟';
     const caption=()=>Array.from(label?.childNodes||[]).filter(n=>n.nodeType===3||n.tagName==='SPAN').map(n=>n.textContent).join(' ').split('·')[0].trim()||field.placeholder||'راهنمای فیلد';
     button.setAttribute('aria-label','راهنمای '+caption());
+    button.setAttribute('aria-expanded','false');
+    button.setAttribute('aria-controls',guide.id);
     button.onclick=e=>{
       e.preventDefault();
       e.stopPropagation();
+      if(anchor===button)return closeGuide();
+      closeGuide();
       const title=caption();
       const tip=field.dataset.help||tips[field.name]||
         (/^price/.test(field.name)?'مبلغ را به تومان بدون جداکننده بنویسید. خالی بماند، مبلغ قبلی حفظ می‌شود.':
@@ -61,9 +109,15 @@
         field.tagName==='SELECT'?'یکی از گزینه‌های «'+title+'» را انتخاب کنید.':
         field.type==='checkbox'?'برای فعال کردن «'+title+'» تیک بزنید.':
         '«'+title+'» را وارد کنید.'+(field.min?' حداقل '+field.min:'')+(field.max?' حداکثر '+field.max:'')+(field.maxLength>0?' تا '+field.maxLength+' نویسه':''));
-      dialog.querySelector('h3').textContent=title;
-      dialog.querySelector('p').textContent=tip+(field.required?' این فیلد الزامی است.':'');
-      dialog.showModal();
+      guide.querySelector('strong').textContent=title;
+      guide.querySelector('p').textContent=tip+(field.required?' این فیلد الزامی است.':'');
+      anchor=button;
+      guide.hidden=false;
+      guide.showPopover?.();
+      guide.scrollTop=0;
+      positionGuide();
+      button.setAttribute('aria-expanded','true');
+      button.setAttribute('aria-describedby',guide.id);
     };
     if(label){label.classList.add('help-label');label.append(button)}
     else if(search)search.before(button);
