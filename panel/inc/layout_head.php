@@ -90,13 +90,23 @@ $navOwner = $navRole==='administrator';
 .search-box{min-width:0!important;width:min(100%,22rem);max-width:100%;flex:1 1 18rem}
 .search-box input,input[name=q],input[type=search],[data-filter]{min-width:0;box-sizing:border-box;text-overflow:ellipsis;padding-inline:1rem!important}
 .search-box button{flex-shrink:0}
-label.help-label{position:relative;padding-inline-end:1.65rem}
+label.help-label{position:relative;padding-inline-end:1.75rem}
+label.help-label:has(input,select,textarea){row-gap:8px;line-height:1.5rem}
+.catalog-filter{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:0 0 24px}
+.catalog-choice{display:grid;gap:8px;flex:0 1 24rem;min-width:0;width:100%}
+.catalog-choice .select{width:100%;margin:0;min-height:44px}
+.catalog-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.catalog-actions .btn{min-height:44px;margin:0}
+.catalog-choice label,.field label.help-label{display:inline-flex;align-items:center;gap:8px;padding:0;width:fit-content;margin:0}
+.catalog-choice label>.field-help,.field label.help-label>.field-help{position:static}
+@media(max-width:680px){.catalog-choice,.catalog-actions{flex:1 1 100%}.catalog-actions .btn{flex:auto}}
 button.field-help{display:inline-grid;place-items:center;box-sizing:border-box;width:1.25rem;height:1.25rem;min-width:0;min-height:0;padding:0;border:1px solid currentColor;border-radius:50%;color:var(--ac);background:transparent;cursor:pointer;font-weight:700;line-height:1;flex:none}
 .help-label>.field-help{position:absolute;top:0;inset-inline-end:0}
 .field-help:focus-visible,.field-help:hover{outline:2px solid currentColor;outline-offset:2px}
-#field-guide{width:min(90vw,26rem);box-sizing:border-box;padding:1.35rem;border-radius:16px;color:var(--text);background:var(--sf2);border:1px solid var(--bd);text-align:start;line-height:1.9}
-#field-guide::backdrop{background:#0009}
-#field-guide p{margin:1rem 0}
+#field-guide[hidden]{display:none}
+#field-guide{position:fixed;inset:auto;margin:0;z-index:10000;width:min(17rem,100vw - 20px);max-height:calc(50vh - 24px);overflow:auto;box-sizing:border-box;padding:10px 12px;border-radius:10px;color:var(--text);background:var(--sf2);border:1px solid var(--bd);box-shadow:0 4px 20px #0004;text-align:start;font:inherit;font-size:12px;line-height:1.75;overflow-wrap:anywhere}
+#field-guide strong{font-size:13px;color:var(--ac)}
+#field-guide p{margin:3px 0 0;font:inherit}
 </style>
 </head>
 
