@@ -3705,7 +3705,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
                     sendmessage($from_id, $textbotlang['extracted']['index_php']['selectCategory'], KeyboardCategory($location, $user['agent'], $backuser), 'HTML');
                 }
             } else {
-                $query = "SELECT * FROM product WHERE (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
+                $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
                 $marzban_list_get = select("marzban_panel", "*", "name_panel", $location, "select");
                 $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
                 if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
@@ -3785,7 +3785,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
 } elseif (preg_match('/^catbuy_(\d+)/', $datain, $dataget)) {
     $catId = $dataget[1];
     $catRow = select("category", "*", "id", $catId, "select");
-    if (!$catRow || empty($catRow['remark'])) {
+    if (!$catRow || empty($catRow['vb_enabled']) || empty($catRow['remark'])) {
         sendmessage($from_id, 'دسته یافت نشد', null, 'HTML');
         return;
     }
@@ -3837,7 +3837,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         if ($pickedCategory === '__other__' && function_exists('virabot_other_product_query')) {
             [$query, $vbParams] = virabot_other_product_query($location, $user['agent']);
         } else {
-            $query = "SELECT * FROM product WHERE (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
+            $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
             $vbParams = [$location, $user['agent'], $pickedCategory];
         }
         $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
@@ -3851,7 +3851,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
             $marzban_list_get = select("marzban_panel", "*", "name_panel", $location, "select");
             Editmessagetext($from_id, $message_id, $textbotlang['extracted']['index_php']['selectCategory'], KeyboardCategory($location, $user['agent'], "buybacktow"));
         } else {
-            $query = "SELECT * FROM product WHERE (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
+            $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '$location' OR Location = '/all')AND agent= '{$user['agent']}'";
             $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
             if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
                 $datakeyboard = "prodcutservices_";
@@ -3895,13 +3895,13 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         }
         [$query, $vbParams] = virabot_other_product_query($userdate['name_panel'], $user['agent'], $vbMonth);
     } else {
-        $vbCatRow = select("category", "remark", "id", $categorynames, "select");
-        if (!$vbCatRow) {
+        $vbCatRow = select("category", "*", "id", $categorynames, "select");
+        if (empty($vbCatRow['vb_enabled'])) {
             telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => virabot_cat_t('cat_gone', 'این دسته دیگر وجود ندارد.'), 'show_alert' => true]);
             return;
         }
         $categorynames = $vbCatRow['remark'];
-        $query = "SELECT * FROM product WHERE (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
+        $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = ? OR Location = '/all') AND agent = ? AND category = ?";
         $vbParams = [$userdate['name_panel'], $user['agent'], $categorynames];
         if ($vbMonth !== null) {
             $query .= " AND Service_time = ?";
@@ -3938,7 +3938,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         }
         Editmessagetext($from_id, $message_id, $textbotlang['extracted']['index_php']['selectCategory'], KeyboardCategory($marzban_list_get['name_panel'], $user['agent'], $back));
     } else {
-        $query = "SELECT * FROM product WHERE (Location = '{$userdate['name_panel']}' OR Location = '/all') AND agent= '{$user['agent']}' AND Service_time = '$monthenumber'";
+        $query = "SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = '{$userdate['name_panel']}' OR Location = '/all') AND agent= '{$user['agent']}' AND Service_time = '$monthenumber'";
         $marzban_list_get = select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
         $statuscustomvolume = json_decode($marzban_list_get['customvolume'], true)[$user['agent']];
         if ($marzban_list_get['MethodUsername'] == $textbotlang['users']['customusername'] || $marzban_list_get['MethodUsername'] == $textbotlang['keyboard']['customUsernameRandom']) {
@@ -4075,7 +4075,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['Service_time'] = $parts[1];
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
     } else {
-        $info_product = $pdo->prepare("SELECT * FROM product WHERE code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
+        $info_product = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
         $info_product->bindValue(':code_product', $loc, PDO::PARAM_STR);
         $info_product->bindValue(':location', $userdate['name_panel'], PDO::PARAM_STR);
         $info_product->execute();
@@ -4150,7 +4150,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $info_product['price_product'] = ($parts[2] * $custompricevalue) + ($parts[1] * $customtimevalueprice);
         $info_product['data_limit_reset'] = "no_reset";
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM product WHERE code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND code_product = :code_product AND (Location = :location OR Location = '/all') LIMIT 1");
         $stmt->execute([
             ':code_product' => $user['Processing_value_one'],
             ':location' => $userdate['name_panel']

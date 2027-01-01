@@ -86,7 +86,19 @@ $navOwner = $navRole==='administrator';
 .ops .card input:not([type=checkbox]),.ops .card select,.ops .card textarea{min-width:0;max-width:100%;box-sizing:border-box}
 .ops .card label{min-width:0;overflow-wrap:anywhere}
 @media(max-width:560px){.ops .card form>label:not(:has([type=checkbox])){flex:1 1 100%}.ops .card form .btn{white-space:normal;max-width:100%}}
-</style></head>
+</style><style>
+.search-box{min-width:0!important;width:min(100%,22rem);max-width:100%;flex:1 1 18rem}
+.search-box input,input[name=q],input[type=search],[data-filter]{min-width:0;box-sizing:border-box;text-overflow:ellipsis;padding-inline:1rem!important}
+.search-box button{flex-shrink:0}
+label.help-label{position:relative;padding-inline-end:1.65rem}
+button.field-help{display:inline-grid;place-items:center;box-sizing:border-box;width:1.25rem;height:1.25rem;min-width:0;min-height:0;padding:0;border:1px solid currentColor;border-radius:50%;color:var(--ac);background:transparent;cursor:pointer;font-weight:700;line-height:1;flex:none}
+.help-label>.field-help{position:absolute;top:0;inset-inline-end:0}
+.field-help:focus-visible,.field-help:hover{outline:2px solid currentColor;outline-offset:2px}
+#field-guide{width:min(90vw,26rem);box-sizing:border-box;padding:1.35rem;border-radius:16px;color:var(--text);background:var(--sf2);border:1px solid var(--bd);text-align:start;line-height:1.9}
+#field-guide::backdrop{background:#0009}
+#field-guide p{margin:1rem 0}
+</style>
+</head>
 
 <body>
 
@@ -141,11 +153,11 @@ $navOwner = $navRole==='administrator';
             <span class="nav-icon"><?= icon('server') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionFinancial'] ?></span>
           </a>
-          <a href="product.php" class="nav-item <?= $activeNav === 'product' ? 'active' : '' ?>"
-            title="<?= $textbotlang['panel']['layoutPageTitleProduct'] ?>">
-            <span class="nav-icon"><?= icon('package') ?></span><span
-              class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionSystem'] ?></span>
-          </a>
+          <details <?= in_array($activeNav,['product','categories','discounts'],true)?'open':'' ?>>
+          <summary class="nav-item" style="cursor:pointer"><span class="nav-icon"><?= icon('package') ?></span><span class="nav-label">محصولات ▾</span></summary>
+          <?php foreach(['product'=>'فهرست محصولات','product.php?add=1'=>'افزودن محصول']+($navOwner?['categories'=>'مدیریت دسته‌بندی‌ها','discounts'=>'مدیریت تخفیف‌ها']:[]) as $path=>$caption): ?>
+          <a href="<?= $path==='product.php?add=1'?$path:$path.'.php' ?>" class="nav-item <?= $activeNav===$path?'active':'' ?>"><span class="nav-label"><?= $caption ?></span></a>
+          <?php endforeach; ?></details>
           <details <?= in_array($activeNav,['cards','gateways','viraypay','reports','receipts','payment'],true)?'open':'' ?>>
           <summary class="nav-item" style="cursor:pointer"><span class="nav-icon"><?= icon('wallet') ?></span><span class="nav-label">مدیریت مالی ▾</span></summary>
           <?php if ($navOwner) foreach(['reports'=>'گزارش مالی','receipts'=>'رسیدهای منتظر','cards'=>'کارت‌های بانکی'] as $route=>$label): ?>

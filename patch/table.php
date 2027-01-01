@@ -1335,6 +1335,11 @@ try {
             echo "table category" . implode(' ', $pdo->errorInfo());
         }
     }
+    foreach (['vb_enabled'=>'TINYINT NOT NULL DEFAULT 1','vb_position'=>'INT NOT NULL DEFAULT 0'] as $column=>$definition) {
+        if (!$pdo->query("SHOW COLUMNS FROM category LIKE '$column'")->fetch()) {
+            $pdo->exec("ALTER TABLE category ADD COLUMN $column $definition");
+        }
+    }
 } catch (Exception $e) { if ($vbStrictMigration) { throw $e; }
     file_put_contents('error_log', $e->getMessage());
 }

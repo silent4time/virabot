@@ -518,7 +518,7 @@ switch ($data['actions']) {
                 ));
                 return;
             }
-            $stmt = $pdo->prepare("SELECT * FROM category");
+            $stmt = $pdo->prepare("SELECT * FROM category WHERE vb_enabled=1 ORDER BY vb_position,remark");
             $stmt->execute();
             $category_list = [];
             if ($data['id_panel'] === '' || $data['id_panel'] === null) {
@@ -567,7 +567,7 @@ switch ($data['actions']) {
                 return;
             }
             while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
-                $stmts = $pdo->prepare("SELECT * FROM product WHERE (Location = :location OR Location = '/all') AND category = :category AND agent = :agent");
+                $stmts = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = :location OR Location = '/all') AND category = :category AND agent = :agent");
                 $stmts->bindParam(':location', $panel['name_panel'], PDO::PARAM_STR);
                 $stmts->bindParam(':category', $result['remark'], PDO::PARAM_STR);
                 $stmts->bindParam(':agent', $user_info['agent']);
@@ -761,7 +761,7 @@ switch ($data['actions']) {
             $selected_category_id = isset($data['category_id']) ? $data['category_id'] : null;
             if (!empty($data['category_id'])) {
                 $category_remark = select("category", "*", "id", $data['category_id'], "select");
-                if (!is_array($category_remark) || !isset($category_remark['remark'])) {
+                if (!is_array($category_remark) || empty($category_remark['vb_enabled'])) {
                     echo json_encode([
                         'status' => false,
                         'msg' => "category not found!(invalid category_id)",
@@ -777,7 +777,7 @@ switch ($data['actions']) {
                 $time_range_day = "AND Service_time = :trd";
                 $queryParams[':trd'] = $data['time_range_day'];
             }
-            $stmt = $pdo->prepare("SELECT * FROM product WHERE (Location = :loc OR Location = '/all')AND agent= :ag $category_remarks $time_range_day");
+            $stmt = $pdo->prepare("SELECT * FROM product WHERE NOT EXISTS (SELECT 1 FROM category vc WHERE vc.remark=product.category AND vc.vb_enabled=0) AND (Location = :loc OR Location = '/all')AND agent= :ag $category_remarks $time_range_day");
             $stmt->execute($queryParams);
             $product_list = [];
             while ($result = $stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -906,6 +906,11 @@ switch ($data['actions']) {
         $usernameinvoice = select("invoice", "username", null, null, "FETCH_COLUMN");
         if (empty($data['custom_service'])) {
             $product = select("product", "*", "code_product", $data['service_id'], "select");
+            if (!empty($product['category'])) {
+                $visibility=$pdo->prepare("SELECT 1 FROM category WHERE remark=? AND vb_enabled=0");
+                $visibility->execute([$product['category']]);
+                if ($visibility->fetchColumn()) $product=null;
+            }
         } else {
             $statuscustomvolume = json_decode($panel['customvolume'], true)[$user_info['agent']];
             $mainvolume = json_decode($panel['mainvolume'], true);
