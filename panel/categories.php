@@ -51,7 +51,7 @@ $rows=db_fetchAll($pdo,'SELECT c.*, (SELECT COUNT(*) FROM product p WHERE p.cate
 vp_head('مدیریت دسته‌بندی‌ها','categories','عدد کوچک‌تر بالاتر نمایش داده می‌شود. دستهٔ غیرفعال در فهرست خرید ربات نمایش داده نمی‌شود.');
 foreach(array_merge([['id'=>0,'remark'=>'','vb_enabled'=>1,'vb_position'=>0,'total'=>0]],$rows) as $row):
 $id=(int)$row['id']; ?>
-<section class="card">
+<section <?php if($id): ?> data-list-item data-sort-labels="دسته|تعداد محصولات|ترتیب|وضعیت" data-k0="<?= htmlspecialchars((string)($row['remark']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($row['total']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($row['vb_position']??''),ENT_QUOTES) ?>" data-k3="<?= htmlspecialchars((string)($row['vb_enabled']??''),ENT_QUOTES) ?>" <?php endif; ?> class="card">
 <h3><?= $id?ve($row['remark']):'افزودن دسته' ?></h3>
 <?php if($id): ?><a href="product.php?category=<?= $id ?>"><?= (int)$row['total'] ?> محصول</a><?php endif; ?>
 <form method="post"><?php vp_csrf(); ?>

@@ -214,7 +214,7 @@ vp_head('پنل‌های شبکه','network','');
 <?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
 <?php foreach($panels as $p):
 $kind=vp_panel_kind($p); ?>
-<details class="card net-row"><summary>
+<details data-list-item data-sort-labels="نام پنل|نوع|وضعیت" data-k0="<?= htmlspecialchars((string)($p['name_panel']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($p['type']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($p['status']??''),ENT_QUOTES) ?>" class="card net-row"><summary>
 <strong><?= ve($p['name_panel']) ?></strong>
 <?php if($kind!=='Manualsale'): ?><small data-check="<?= (int)$p['id'] ?>">در انتظار بررسی</small><?php endif ?>
 <span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>

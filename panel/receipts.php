@@ -59,7 +59,9 @@ if (isset($_GET['photo']) || $_SERVER['REQUEST_METHOD']==='POST') {
     vp_done('پرداخت تأیید شد.');
 }
 $page=max(1,(int)($_GET['p']??1));
-$rows=db_fetchAll($pdo,"SELECT * FROM Payment_report WHERE $pending ORDER BY id ASC LIMIT 21 OFFSET ".(20*($page-1)));
+require_once __DIR__.'/inc/table_sort.php';
+$order=vb_table_order(['id_order','CAST(price AS DECIMAL(30,4))','time','id_user'],'id ASC','id');
+$rows=db_fetchAll($pdo,"SELECT * FROM Payment_report WHERE $pending ORDER BY $order LIMIT 21 OFFSET ".(20*($page-1)));
 vp_head('رسیدهای منتظر بررسی','receipts','پیش از تأیید، مبلغ واریزی را در حساب بانک بررسی کنید. تأیید، شارژ یا تحویل سفارش را اجرا می‌کند.');
 $unsynced=db_fetchAll($pdo,"SELECT n.id_order,COUNT(*) AS remaining FROM payment_admin_notices n JOIN Payment_report p ON p.id_order=n.id_order WHERE p.payment_Status IN ('paid','reject') GROUP BY n.id_order LIMIT 30");
 if($unsynced): ?>
@@ -71,7 +73,11 @@ if($unsynced): ?>
 <button class="btn btn-ghost" name="decision" value="retry_notices">تلاش دوباره</button></form><?php endforeach ?>
 </section><?php endif;
 if (!$rows) echo '<div class="card">رسید منتظر بررسی وجود ندارد.</div>';
-foreach(array_slice($rows,0,20) as $r):
+if($rows): ?>
+<form method="get"><label>مرتب‌سازی<select name="sort">
+<?php foreach(['شماره سفارش','مبلغ پایه','زمان','کاربر'] as $k=>$label): ?><option value="<?= $k ?>" <?= (int)($_GET['sort']??2)===$k?'selected':'' ?>><?= $label ?></option><?php endforeach ?>
+</select></label><label>جهت<select name="dir"><option value="asc">صعودی</option><option value="desc" <?= ($_GET['dir']??'')==='desc'?'selected':'' ?>>نزولی</option></select></label><button class="btn btn-ghost">نمایش</button></form>
+<?php endif; foreach(array_slice($rows,0,20) as $r):
 $amount=vb_dep_expected_toman($pdo,$r['id_order'],$r['price']);
 ?>
 <details class="card"><summary><?= ve($r['id_order']) ?> · <?= number_format($amount) ?> تومان · <?= safe_date($r['time'],'Y/m/d H:i:s') ?></summary>
@@ -86,4 +92,4 @@ $amount=vb_dep_expected_toman($pdo,$r['id_order'],$r['price']);
 <label>دلیل رد<input name="reason" maxlength="400"></label>
 <button formnovalidate name="decision" value="reject" class="btn btn-ghost">رد رسید</button>
 </form></details>
-<?php endforeach; if ($page>1): ?><a href="?p=<?= $page-1 ?>">قبلی</a><?php endif; if(count($rows)>20): ?><a href="?p=<?= $page+1 ?>">بعدی</a><?php endif; vp_end();
+<?php endforeach; if ($page>1): ?><a href="?p=<?= $page-1 ?><?= ve(vb_sort_suffix()) ?>">قبلی</a><?php endif; if(count($rows)>20): ?><a href="?p=<?= $page+1 ?><?= ve(vb_sort_suffix()) ?>">بعدی</a><?php endif; vp_end();

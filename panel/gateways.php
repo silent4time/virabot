@@ -168,7 +168,7 @@ include __DIR__ . '/inc/layout_head.php';
       $enabled = $state === $on;
       $blocked = $id === 'balepaystatus' && empty($ENABLE_BALE);
   ?>
-    <section class="card">
+    <section data-list-item data-sort-labels="درگاه|وضعیت" data-k0="<?= htmlspecialchars((string)($name),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)((int)$enabled),ENT_QUOTES) ?>" class="card">
       <div class="card-head"><strong><?= $name ?></strong></div>
       <div class="card-body">
         <span class="<?= $enabled && !$blocked ? 'gw-on' : '' ?>"><?= $blocked ? 'ربات بله غیرفعال است' : (!$ready ? 'نیاز به راه‌اندازی در ربات' : ($enabled ? 'فعال' : 'غیرفعال')) ?></span>

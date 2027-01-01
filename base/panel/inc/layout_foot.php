@@ -13,7 +13,8 @@
 </nav>
 </div>
 
-<script src="js/field-help.js?v=603" defer></script>
+<script src="js/tables.js?v=604" defer></script>
+<script src="js/field-help.js?v=604" defer></script>
 <script src="js/app.js"></script>
 </body>
 </html>

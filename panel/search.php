@@ -18,11 +18,20 @@ if(mb_strlen($q)>=2){
         $rows=db_fetchAll($pdo,'SELECT '.implode(',',$fields)." FROM $table WHERE $where ORDER BY ".$fields[0].' DESC LIMIT 20',array_fill(0,count($fields)-1,$like));
         echo '<section class="card"><h3>'.$title.'</h3>';
         if(!$rows)echo '<p>نتیجه‌ای پیدا نشد.</p>';
+        if($rows){
+            $labels=['id'=>'شناسه','username'=>'نام کاربری','agent'=>'گروه','id_invoice'=>'سفارش','id_user'=>'کاربر','name_product'=>'محصول','status'=>'وضعیت','type'=>'نوع','id_order'=>'تراکنش','Payment_Method'=>'روش','payment_Status'=>'وضعیت'];
+            echo '<div class="ops-table"><table><thead><tr>';
+            foreach($fields as $field)echo '<th>'.$labels[$field].'</th>';
+            echo '</tr></thead><tbody>';
+        }
         foreach($rows as $r){
             $values=array_map(fn($k)=>$r[$k]??'', $fields);
             $url=$route==='user'?'user.php?id='.(int)$values[0]:$route.'.php?q='.rawurlencode($values[1]);
-            echo '<p><a href="'.ve($url).'">'.ve(implode(' · ',$values)).'</a></p>';
+            echo '<tr>';
+            foreach($values as $v)echo '<td><a href="'.ve($url).'">'.ve($v).'</a></td>';
+            echo '</tr>';
         }
+        if($rows)echo '</tbody></table></div>';
         echo '</section>';
     }
 }

@@ -241,11 +241,35 @@ def main():
     db_assertions(args.app,"SELECT vb_enabled FROM category WHERE remark='fixture-test'",0)
     catalog_post('categories',dict(cmd='delete'))
     db_assertions(args.app,"SELECT COUNT(*) FROM category WHERE remark='fixture-test'",0)
+    php(args.app,"-r","""
+        require 'config.php';
+        $pdo->exec("INSERT INTO product (name_product,price_product,one_buy_status,hide_panel) VALUES ('bulk-A','9',0,'{}'),('bulk-B','12',0,'{}'),('bulk-C','50',0,'{}')");
+    """)
+    def bulk_post(operation, **fields):
+        php(args.app,"-r","""
+            function mv_secure_session() {}
+            $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','csrf'=>'fixture-csrf'];
+            $_SERVER['REQUEST_METHOD']='POST';
+            $_SERVER['SCRIPT_NAME']='/panel/product.php';
+            $_SERVER['HTTP_HOST']='example.invalid';
+            require 'config.php';
+            $ids=$pdo->query("SELECT id FROM product WHERE name_product IN ('bulk-A','bulk-C')")->fetchAll(PDO::FETCH_COLUMN);
+            $_POST=json_decode($argv[2],true)+['_csrf'=>'fixture-csrf','action'=>'bulk','ids'=>array_map('strval',$ids),'confirmed'=>'2','operation'=>$argv[1]];
+            chdir('panel');
+            require 'product.php';
+        """,operation,json.dumps(fields))
+    bulk_post('price',price='۳۵۰۰۰')
+    db_assertions(args.app,"SELECT COUNT(*) FROM product WHERE name_product LIKE 'bulk-%' AND price_product='35000'",2)
+    bulk_post('delete',confirmed='1')
+    db_assertions(args.app,"SELECT COUNT(*) FROM product WHERE name_product LIKE 'bulk-%'",3)
+    bulk_post('delete')
+    db_assertions(args.app,"SELECT COUNT(*) FROM product WHERE name_product LIKE 'bulk-%'",1)
+    db_assertions(args.app,"SELECT price_product FROM product WHERE name_product='bulk-B'",'12')
     assert (args.app/"panel/sw.js").is_file()
     assert json.loads((args.app/"panel/manifest.webmanifest").read_text())["display"]=="standalone"
     icon = php(args.app, "panel/favicon.php")
     assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
-    for page in ("users","index","categories","discounts","product", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
+    for page in ("users","invoice","payment","index","categories","discounts","product", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
         html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
             $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','flash_success'=>'fixture'];
@@ -256,11 +280,14 @@ def main():
                     if(safe_date(strtotime('2026-12-31 12:00:00 Asia/Tehran'))!=='1405/10/10')exit(1);
                 });
             }
+            $_GET=['sort'=>'1','dir'=>'desc'];
             if ($argv[1]==='search') $_GET['q']='fixture';
             $_SERVER['HTTP_HOST']='example.invalid';
             chdir('panel');
             require $argv[1].'.php';
         """, page)
+        if page=='product':
+            assert b'id="select-products"' in html and b'js/tables.js' in html
         assert b"</html>" in html, f"incomplete HTML for {page}"
         assert b'favicon.php' in html and b'href="deposit.php"' not in html.split(b'</aside>')[0]
         if page == "network":

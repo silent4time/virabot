@@ -1,0 +1,52 @@
+<?php
+function vb_bulk_products(PDO $pdo,array $input): int {
+    $ids=$input['ids']??[];
+    $op=$input['operation']??'';
+    $columns=['price'=>'price_product','volume'=>'Volume_constraint','days'=>'Service_time','category'=>'category','panel'=>'Location'];
+    if(!is_array($ids)||!$ids||count($ids)>500||!is_string($op)||($op!=='delete'&&!isset($columns[$op])))
+        throw new InvalidArgumentException('بین ۱ تا ۵۰۰ محصول و یک عملیات را انتخاب کنید.');
+    foreach($ids as $id){
+        if(!is_string($id)||!preg_match('/^[1-9][0-9]{0,9}$/D',$id))throw new InvalidArgumentException('شناسهٔ نامعتبر.');
+    }
+    $ids=array_unique($ids);
+    if(($input['confirmed']??'')!==(string)count($ids))throw new InvalidArgumentException('تعداد انتخاب‌ها را بررسی کنید.');
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $pdo->beginTransaction();
+    try{
+        $args=[];
+        $sql='DELETE FROM product';
+        if($op!=='delete'){
+            $value=$input[$op]??null;
+            if(!is_string($value))throw new InvalidArgumentException('مقدار را وارد کنید.');
+            if($op==='category'){
+                if($value==='none')$value='';
+                else{
+                    $row=db_fetch($pdo,'SELECT remark FROM category WHERE id=?'.$lock,[$value]);
+                    if(!$row||!ctype_digit($value))throw new InvalidArgumentException('دسته پیدا نشد.');
+                    $value=$row['remark'];
+                }
+            }elseif($op==='panel'){
+                $row=db_fetch($pdo,'SELECT name_panel FROM marzban_panel WHERE id=?'.$lock,[$value]);
+                if(!$row||!ctype_digit($value))throw new InvalidArgumentException('پنل پیدا نشد.');
+                $value=$row['name_panel'];
+            }else{
+                $value=strtr(trim($value),array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩',-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+                if(!preg_match('/^\d{1,12}$/D',$value)||($op!=='price'&&(int)$value>999999))
+                    throw new InvalidArgumentException('یک عدد صحیح غیرمنفی در بازهٔ مجاز وارد کنید.');
+                $value=(string)(int)$value;
+            }
+            $sql='UPDATE product SET '.$columns[$op].'=?';
+            $args[]=$value;
+        }
+        $where=" WHERE id IN ($marks)";
+        if(count(db_fetchAll($pdo,'SELECT id FROM product'.$where.$lock,array_values($ids)))!==count($ids))
+            throw new InvalidArgumentException('فهرست محصولات تغییر کرده است. دوباره انتخاب کنید.');
+        db_query($pdo,$sql.$where,array_merge($args,array_values($ids)));
+        $pdo->commit();
+        return count($ids);
+    }catch(Throwable $e){
+        if($pdo->inTransaction())$pdo->rollBack();
+        throw $e;
+    }
+}

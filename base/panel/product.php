@@ -2,6 +2,18 @@
 require_once __DIR__ . '/inc/config.php';
 require_once __DIR__ . '/inc/icons.php';
 require_auth();
+if($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='bulk'){
+  csrf_check_post();
+  require __DIR__.'/inc/product_bulk.php';
+  try{
+    $count=vb_bulk_products($pdo,$_POST);
+    flash('success', $count.' محصول پردازش شد.');
+  }catch(Throwable $error){
+    flash('error',$error instanceof InvalidArgumentException?$error->getMessage():'عملیات انجام نشد. فهرست را دوباره بررسی کنید.');
+  }
+  header('Location: product.php?category='.(int)($_GET['category']??0),true,303);
+  exit;
+}
 $categories=db_fetchAll($pdo,'SELECT id,remark,vb_enabled FROM category ORDER BY vb_position,remark');
 $categoryNames=array_column($categories,'remark','id');
 if($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['add','edit'],true)){
@@ -133,10 +145,35 @@ include __DIR__ . '/inc/layout_head.php';
         <button type="button" class="search-clear">✕</button>
       </div>
     </div>
+    <form method="post" id="product-bulk">
+      <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+      <input type="hidden" name="action" value="bulk">
+      <input type="hidden" name="confirmed" value="">
+      <output aria-live="polite">۰ انتخاب‌شده</output>
+      <label>عملیات گروهی<select name="operation" class="select" required>
+        <option value="">انتخاب عملیات</option><option value="price">قیمت (تومان)</option>
+        <option value="category">دسته‌بندی</option><option value="volume">حجم (گیگابایت)</option>
+        <option value="days">مدت (روز)</option><option value="panel">پنل</option><option value="delete">حذف گروهی</option>
+      </select></label>
+      <?php foreach(['price'=>'قیمت جدید به تومان','volume'=>'حجم جدید به گیگابایت','days'=>'مدت جدید به روز'] as $field=>$caption): ?>
+      <label data-bulk="<?= $field ?>" hidden><?= $caption ?><input disabled required class="input" name="<?= $field ?>" inputmode="numeric" maxlength="<?= $field==='price'?12:6 ?>"></label>
+      <?php endforeach; ?>
+      <label data-bulk="category" hidden>دستهٔ جدید<select class="select" name="category" required disabled>
+        <option value="" disabled selected>انتخاب کنید</option>
+        <?php foreach($categoryNames as $id=>$name): ?><option value="<?= (int)$id ?>"><?= htmlspecialchars($name) ?></option><?php endforeach; ?>
+        <option value="none">بدون دسته</option>
+      </select></label>
+      <label data-bulk="panel" hidden>پنل جدید<select required disabled class="select" name="panel">
+        <option value="">انتخاب کنید</option>
+        <?php foreach($panels as $panel): ?><option value="<?= (int)$panel['id'] ?>"><?= htmlspecialchars($panel['name_panel']) ?></option><?php endforeach; ?>
+      </select></label>
+      <button class="btn btn-primary" type="submit" disabled>اعمال تغییرات</button>
+    </form>
     <div class="tbl-wrap">
       <table id="prodTbl" class="tbl-xl">
         <thead>
           <tr>
+            <th><input type="checkbox" id="select-products" aria-label="انتخاب تمام محصولات قابل مشاهده"></th>
             <th>#</th>
             <th><?= $textbotlang['panel']['productColPrice'] ?></th>
             <th><?= $textbotlang['panel']['productColActions'] ?></th>
@@ -145,13 +182,14 @@ include __DIR__ . '/inc/layout_head.php';
             <th><?= $textbotlang['panel']['productAddProductTitle'] ?></th>
             <th><?= $textbotlang['panel']['productEditProductTitle'] ?></th>
             <th><?= $textbotlang['panel']['productFieldProductName'] ?></th>
-            <th><?= $textbotlang['panel']['productFieldVolumeGb'] ?></th>
+            <th data-nosort><?= $textbotlang['panel']['productFieldVolumeGb'] ?></th>
           </tr>
         </thead>
         <tbody>
           <?php $i = 1;
           foreach ($products as $p): ?>
             <tr>
+              <td><input type="checkbox" form="product-bulk" class="product-select" name="ids[]" value="<?= (int)$p['id'] ?>" aria-label="انتخاب <?= htmlspecialchars($p['name_product']??'',ENT_QUOTES) ?>"></td>
               <td class="cf"><?= $i++ ?></td>
               <td class="cs"><?= htmlspecialchars($p['name_product'] ?? '') ?></td>
               <td class="cn cs"><?= number_format((int) ($p['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['productFieldServiceDays'] ?></span></td>

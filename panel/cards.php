@@ -42,7 +42,7 @@ $cards=vb_dep_cards($pdo);
 if (!array_filter($cards,fn($c)=>$c['enabled'])) echo '<p class="notice notice-warn">هیچ کارت فعالی برای پرداخت وجود ندارد.</p>';
 foreach(array_merge([[]],$cards) as $card):
 ?>
-<details class="card" <?= !$cards?'open':'' ?>>
+<details <?php if($card): ?> data-list-item data-sort-labels="صاحب کارت|وضعیت" data-k0="<?= htmlspecialchars((string)($card['namecard']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($card['enabled']??''),ENT_QUOTES) ?>" <?php endif; ?> class="card" <?= !$cards?'open':'' ?>>
 <summary><?= $card ? ve($card['namecard']).' · '.ve(substr($card['cardnumber'],-4)).($card['enabled']?' · فعال':' · غیرفعال') : '＋ افزودن کارت' ?></summary>
 <form method="post"><?php vp_csrf(); ?>
 <input type="hidden" name="id" value="<?= $card?vb_dep_card_id($card['cardnumber']):'' ?>">
