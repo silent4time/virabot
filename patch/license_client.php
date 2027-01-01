@@ -551,7 +551,7 @@ function mv_license_format_status_text(bool $force = true): string
         $lines[] = "حالت: ⚠️ " . htmlspecialchars((string) ($st['message'] ?: $code));
     }
     if (!empty($st['expires_at'])) {
-        $lines[] = "انقضا: <code>" . htmlspecialchars($st['expires_at']) . "</code>";
+        $lines[] = "انقضا: <code>" . htmlspecialchars(function_exists('vb_jalali_display')?vb_jalali_display($st['expires_at']):$st['expires_at']) . "</code>";
     }
     if (isset($st['days_left']) && $st['days_left'] !== null) {
         $lines[] = "روز باقی‌مانده: <b>" . (int) $st['days_left'] . "</b>";

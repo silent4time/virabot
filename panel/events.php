@@ -25,9 +25,11 @@ $q=mb_substr(trim((string)($_GET['q']??'')),0,100);
 if($q!==''){$clauses[]='(actor LIKE ? OR event LIKE ? OR reference LIKE ?)';array_push($params,...array_fill(0,3,"%$q%"));}
 foreach(['from'=>'>=','to'=>'<='] as $key=>$op){
     $value=$_GET[$key]??'';
-    if(preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)){
+    if($value!==''){
+        $ts=is_string($value)?vb_jalali_timestamp($value.($key==='to'?' 23:59:59':' 00:00:00')):null;
+        if($ts===null)vp_done('تاریخ شمسی معتبر به شکل ۱۴۰۵/۱۰/۱۱ وارد کنید.','error');
         $clauses[]='created'.$op.'?';
-        $params[]=(new DateTimeImmutable($value.($key==='to'?' 23:59:59':' 00:00:00'),new DateTimeZone('Asia/Tehran')))->getTimestamp();
+        $params[]=$ts;
     }
 }
 $rows=db_fetchAll($pdo,'SELECT * FROM vb_panel_log'.($clauses?' WHERE '.implode(' AND ',$clauses):'').' ORDER BY id DESC LIMIT 51 OFFSET '.(($page-1)*50),$params);
@@ -42,12 +44,12 @@ vp_head('مرکز اعلان‌ها و تاریخچه','events','فعالیت‌
 <section class="card"><form method="get">
 <label>نمایش<select name="mode"><?php foreach($filters as $key=>$title): ?><option value="<?= $key ?>" <?= $mode===$key?'selected':'' ?>><?= $title ?></option><?php endforeach ?></select></label>
 <label>مدیر، رویداد یا مرجع<input name="q" value="<?= ve($q) ?>"></label>
-<label>از تاریخ<input type="date" name="from" value="<?= ve($_GET['from']??'') ?>"></label>
-<label>تا تاریخ<input type="date" name="to" value="<?= ve($_GET['to']??'') ?>"></label>
+<label>از تاریخ<input type="text" dir="ltr" placeholder="1405/10/11" maxlength="10" name="from" value="<?= ve($_GET['from']??'') ?>"></label>
+<label>تا تاریخ<input type="text" dir="ltr" placeholder="1405/10/11" maxlength="10" name="to" value="<?= ve($_GET['to']??'') ?>"></label>
 <button class="btn btn-primary">اعمال فیلتر</button></form>
 <div class="ops-table" tabindex="0"><table><thead><tr><th>زمان تهران</th><th>مدیر</th><th>رویداد</th><th>مرجع</th></tr></thead>
 <tbody><?php foreach(array_slice($rows,0,50) as $r): ?>
-<tr><td><?= $r['id']>$seen?'● ':'' ?><?= (new DateTimeImmutable('@'.$r['created']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i') ?></td><td><?= ve($r['actor']) ?></td><td><?= ve($r['event']) ?></td><td><?= ve($r['reference']) ?></td></tr>
+<tr><td><?= $r['id']>$seen?'● ':'' ?><?= vb_jalali_display($r['created'],'Y/m/d H:i','Asia/Tehran') ?></td><td><?= ve($r['actor']) ?></td><td><?= ve($r['event']) ?></td><td><?= ve($r['reference']) ?></td></tr>
 <?php endforeach ?></tbody></table></div>
 <?php if(!$rows): ?><p>رویدادی با این فیلتر پیدا نشد.</p><?php endif ?>
 <div class="bar"><?php foreach([-1=>'قبلی',1=>'بعدی'] as $d=>$title)if(($d<0 && $page>1)||($d>0 && count($rows)>50)): ?>

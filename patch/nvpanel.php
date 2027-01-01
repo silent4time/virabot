@@ -173,7 +173,7 @@ function nvpanel_expiry_text(?string $iso, $remaining): string
     $extra = is_int($remaining) || (is_string($remaining) && preg_match('/^-?\d+$/', $remaining))
         ? "\nروز مانده: " . $remaining
         : '';
-    return 'انقضا: ' . $iso . $extra;
+    return 'انقضا: ' . (function_exists('vb_jalali_display')?vb_jalali_display($iso):$iso) . $extra;
 }
 
 function nvpanel_balance_alert(array $prev, $balance, int $now, int $threshold = NV_LOW_TOMAN, int $remind = NV_LOW_REMIND): array

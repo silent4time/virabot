@@ -74,7 +74,7 @@ if (!$rows) echo '<div class="card">رسید منتظر بررسی وجود ند
 foreach(array_slice($rows,0,20) as $r):
 $amount=vb_dep_expected_toman($pdo,$r['id_order'],$r['price']);
 ?>
-<details class="card"><summary><?= ve($r['id_order']) ?> · <?= number_format($amount) ?> تومان · <?= ve($r['time']) ?></summary>
+<details class="card"><summary><?= ve($r['id_order']) ?> · <?= number_format($amount) ?> تومان · <?= safe_date($r['time'],'Y/m/d H:i:s') ?></summary>
 <p>کاربر <?= ve($r['id_user']) ?> · <?= ve($r['Payment_Method']) ?> · مبلغ پایه <?= number_format((float)$r['price']) ?> تومان</p>
 <?php if ($r['receipt_file_id']): ?><img loading="lazy" src="?photo=<?= (int)$r['id'] ?>" alt="دریافت تصویر ممکن نشد. پیام ربات را بررسی کنید."><?php else: ?>تصویر ذخیره نشده است. پیام ربات را بررسی کنید.<?php endif; ?>
 <p><?= ve($r['dec_not_confirmed']) ?></p>

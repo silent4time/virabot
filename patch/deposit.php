@@ -951,9 +951,8 @@ function vb_dep_raise_review(PDO $pdo, string $order_id, string $code, array $ex
 
 function vb_dep_fmt_time(int $ts): string
 {
-    $d = new DateTime('@' . $ts);
-    $d->setTimezone(new DateTimeZone('Asia/Tehran'));
-    return $d->format('Y-m-d H:i:s');
+    if(!function_exists('vb_jalali_display') && is_file(__DIR__.'/jdf.php'))require_once __DIR__.'/jdf.php';
+    return function_exists('vb_jalali_display')?vb_jalali_display($ts,'Y/m/d H:i:s','Asia/Tehran'):'—';
 }
 
 /* ------------------------------------------------------------------ confirm (§3.5) */

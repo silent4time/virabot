@@ -21,6 +21,7 @@ if(isset($_GET['export']) && isset($exports[$_GET['export']])){
     fwrite($fp,chr(239).chr(187).chr(191));
     $first=true;
     while ($row=$st->fetch(PDO::FETCH_ASSOC)) {
+        foreach(['time','time_sell','register'] as $field)if(isset($row[$field]))$row[$field]=safe_date($row[$field],'Y/m/d H:i:s');
         if($first) fputcsv($fp,array_keys($row),',','"','');
         $first=false;
         fputcsv($fp,array_map(static function($v){
@@ -40,17 +41,16 @@ if($_SERVER['REQUEST_METHOD']==='POST' && vp_input('cmd')==='expense'){
 }
 $expenses=$pdo->query('SELECT period,total FROM vb_expenses')->fetchAll(PDO::FETCH_KEY_PAIR);
 $monthly=($_GET['period']??'')==='month';
-$width=$monthly?7:10;
+
 $filter=is_string($_GET['method']??null)?$_GET['method']:'';
 $methods=db_query($pdo,'SELECT DISTINCT Payment_Method FROM Payment_report ORDER BY Payment_Method')->fetchAll(PDO::FETCH_COLUMN);
 $page=max(1,(int)($_GET['p']??1));
-$rows=db_fetchAll($pdo,"SELECT SUBSTR(time,1,$width) AS bucket,Payment_Method,
-COUNT(*) AS total,SUM(payment_Status='paid') AS paid,SUM(payment_Status='waiting') AS waiting,
-SUM(payment_Status='reject') AS rejected,SUM(CASE WHEN payment_Status='paid' THEN price ELSE 0 END) AS amount
-FROM Payment_report ".($filter!==''?'WHERE Payment_Method=? ':'')."GROUP BY bucket,Payment_Method ORDER BY bucket DESC,Payment_Method LIMIT 51 OFFSET ".(50*($page-1)),$filter!==''?[$filter]:[]);
+require_once __DIR__.'/inc/payment_calendar.php';
+[$rows,$income]=vp_payment_calendar(vp_payment_days($pdo),$monthly,$filter);
+$rows=array_slice($rows,50*($page-1),51);
 vp_head('گزارش مالی','reports','بر اساس زمان ایجاد فاکتور و وضعیت فعلی آن. مبالغ پایه به تومان هستند و با گردش حساب بانکی تفاوت دارند.');
 $sellers=db_fetchAll($pdo,"SELECT u.id,u.agent,COUNT(*) AS orders,SUM(p.price) AS total FROM user u JOIN Payment_report p ON u.id=p.id_user WHERE u.agent IN ('n','n2') AND p.payment_Status='paid' GROUP BY u.id,u.agent ORDER BY total DESC LIMIT 100");
-$income=db_fetchAll($pdo,"SELECT SUBSTR(time,1,7) AS period,SUM(price) AS total FROM Payment_report WHERE payment_Status='paid' AND time IS NOT NULL GROUP BY SUBSTR(time,1,7) ORDER BY period DESC LIMIT 12");
+
 ?>
 <?php if ($income): ?>
 <section class="card"><h3>خالص دریافتی ماهانه</h3>
