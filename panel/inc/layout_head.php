@@ -244,7 +244,7 @@ button.column-sort{display:inline-flex;align-items:center;gap:6px;white-space:no
           </div>
         </div>
         <div class="topbar-tools">
-        <button class="icon-btn" aria-label="تغییر حالت روشن و تاریک" title="تغییر حالت روشن و تاریک" onclick="localStorage.setItem('panel-theme',document.documentElement.dataset.theme==='light'?'vira':'light');location.reload()"><?= icon('sun',17) ?></button>
+        <button class="icon-btn" aria-label="تغییر حالت روشن و تاریک" title="تغییر حالت روشن و تاریک" onclick="const root=document.documentElement;const light=root.dataset.theme!=='light';root.dataset.theme=light?'light':'vira';root.style.colorScheme=light?'light':'dark';root.style.backgroundColor=light?'#f1f5f9':'#12110e';localStorage.setItem('panel-theme',root.dataset.theme)"><?= icon('sun',17) ?></button>
         <?php if($navOwner):
         $unread=db_count($pdo,"SELECT COUNT(*) FROM vb_panel_log WHERE id>COALESCE((SELECT last_id FROM vb_read_events WHERE owner=?),0) AND (event LIKE '%failed%' OR event LIKE '%error%' OR event LIKE '%limited%' OR event='network.recovered')",[$_SESSION['v6_owner']]);
         ?>

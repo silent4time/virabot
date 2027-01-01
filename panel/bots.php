@@ -62,7 +62,7 @@ vp_head('اتصال ربات‌ها','bots','تغییر توکن برای هما
 <section class="card"><h3><?= $title ?> · <?= $on?'فعال':'غیرفعال' ?></h3>
 <?php if($on): ?>
 <form method="post"><?php vp_csrf() ?><input type="hidden" name="platform" value="<?= $which ?>">
-<button class="btn btn-ghost" name="cmd" value="check">بررسی هویت و وب‌هوک</button></form>
+<button class="btn btn-ghost" data-inline-check name="cmd" value="check">بررسی هویت و وب‌هوک</button></form>
 <form method="post" onsubmit="return confirm('وب‌هوک روی دامنهٔ همین نصب ثبت شود؟')"><?php vp_csrf() ?>
 <input type="hidden" name="platform" value="<?= $which ?>">
 <label>رمز ورود مالک<input type="password" required name="password" autocomplete="current-password"></label>

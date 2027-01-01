@@ -13,6 +13,7 @@
 </nav>
 </div>
 
+<script src="js/connection-check.js?v=605" defer></script>
 <script src="js/tables.js?v=604" defer></script>
 <script src="js/field-help.js?v=604" defer></script>
 <script src="js/app.js"></script>
