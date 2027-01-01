@@ -7,8 +7,11 @@ for($i=2*$period-1;$i>=0;$i--){
     $date=bot_date('Y/m/d',$clock->modify("-$i days")->getTimestamp());
     $series[$date]=['n'=>0,'total'=>0];
 }
-foreach(db_fetchAll($pdo,"SELECT SUBSTR(time,1,10) AS d,COUNT(*) AS n,SUM(price) AS total FROM Payment_report WHERE payment_Status='paid' AND time>=? GROUP BY SUBSTR(time,1,10)",[array_key_first($series)]) as $day){
-    if(isset($series[$day['d']]))$series[$day['d']]=$day;
+foreach(db_fetchAll($pdo,"SELECT SUBSTR(time,1,10) AS d,COUNT(*) AS n,SUM(price) AS total FROM Payment_report WHERE payment_Status='paid' AND (time BETWEEN ? AND ? OR time BETWEEN ? AND ?) GROUP BY SUBSTR(time,1,10)",[array_key_first($series),array_key_last($series).' 23:59:59',$clock->modify('-'.(2*$period-1).' days')->format('Y/m/d'),$clock->format('Y/m/d').' 23:59:59']) as $day){
+    $key=safe_date($day['d']);
+    if(isset($series[$key])){
+        foreach(['total','n'] as $col)$series[$key][$col]+=$day[$col];
+    }
 }
 $start=$clock->modify('-'.(2*$period-1).' days')->getTimestamp();
 $middle=$clock->modify('-'.($period-1).' days')->getTimestamp();

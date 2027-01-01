@@ -19,6 +19,7 @@ function vp_excel(PDOStatement $rows,string $name): void {
     };
     $first=true;
     while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+        foreach(['time','time_sell','register'] as $field)if(isset($row[$field]))$row[$field]=safe_date($row[$field],'Y/m/d H:i:s');
         if($first) $write(array_keys($row));
         $first=false;
         $write($row);

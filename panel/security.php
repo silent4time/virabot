@@ -72,7 +72,7 @@ $setup=!$enabled && ($_SESSION['setup']['expires']??0)>time();
 <?php foreach(db_fetchAll($pdo,'SELECT * FROM vb_sessions WHERE owner=? AND seen>? ORDER BY seen DESC',[$id,time()-2592000]) as $r): ?>
 <form method="post" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
 <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
-<bdi><?= sec_html($r['client']) ?></bdi><bdi><?= date('Y-m-d H:i',$r['seen']) ?></bdi>
+<bdi><?= sec_html($r['client']) ?></bdi><bdi><?= safe_date($r['seen'],'Y/m/d H:i') ?></bdi>
 <?php if($r['sid']===v6_token()): ?>این دستگاه<?php else: ?>
 <input type="hidden" name="sid" value="<?= sec_html($r['sid']) ?>"><button class="btn btn-ghost" name="cmd" value="close">خروج</button><?php endif ?></form>
 <?php endforeach ?>

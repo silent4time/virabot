@@ -121,14 +121,22 @@ $query = $pdo->prepare('SELECT NamePay, ValuePay FROM PaySetting WHERE NamePay I
 $query->execute(array_keys($methods));
 $states = $query->fetchAll(PDO::FETCH_KEY_PAIR);
 $vp = vb_dep_settings($pdo, true);
-$today=bot_date('Y/m/d');
+require_once __DIR__.'/inc/payment_calendar.php';
+$today=safe_date(time());
 $stats=[];
-foreach(db_fetchAll($pdo,"SELECT Payment_Method,
-SUM(CASE WHEN payment_Status='paid' AND time LIKE ? THEN 1 ELSE 0 END) AS paid,
-SUM(CASE WHEN payment_Status='paid' AND time LIKE ? THEN price ELSE 0 END) AS amount,
-MAX(CASE WHEN payment_Status='paid' THEN time END) AS last_ok,
-MAX(CASE WHEN payment_Status='reject' THEN time END) AS last_reject FROM Payment_report GROUP BY Payment_Method",[$today.'%',$today.'%']) as $stat)
-    $stats[$stat['Payment_Method']]=$stat;
+foreach(vp_payment_days($pdo) as $stat){
+    $key=$stat['Payment_Method'];
+    $stats[$key]??=['paid'=>0,'amount'=>0];
+    if($stat['day']===$today){
+        $stats[$key]['paid']+=$stat['paid'];
+        $stats[$key]['amount']+=$stat['amount'];
+    }
+    foreach(['last_ok','last_reject'] as $field){
+        if(empty($stat[$field]))continue;
+        $date=safe_date($stat[$field],'Y/m/d H:i:s');
+        if($date!=='—' && $date>($stats[$key][$field]??''))$stats[$key][$field]=$date;
+    }
+}
 $pageTitle = 'تنظیمات درگاه‌ها';
 $pageLede = 'وضعیت نمایش روش‌های پرداخت در ربات‌ها. فعال بودن یک روش، اتصال موفق به درگاه را تضمین نمی‌کند.';
 $activeNav = 'gateways';
@@ -173,7 +181,7 @@ include __DIR__ . '/inc/layout_head.php';
         <?php endif; ?>
         <?php $info=$stats[$methodMap[$id]]??[]; ?>
         <div style="width:100%;line-height:2">فاکتور پرداخت‌شدهٔ امروز <?= (int)($info['paid']??0) ?> · <?= number_format((float)($info['amount']??0)) ?> تومان<br>
-        آخرین فاکتور موفق <?= htmlspecialchars($info['last_ok']??'—') ?><br>آخرین فاکتور ردشده <?= htmlspecialchars($info['last_reject']??'—') ?></div>
+        آخرین فاکتور موفق <?= safe_date($info['last_ok']??null,'Y/m/d H:i:s') ?><br>آخرین فاکتور ردشده <?= safe_date($info['last_reject']??null,'Y/m/d H:i:s') ?></div>
         <?php if ($id === 'Cartstatus' && $canEdit): ?><a href="cards.php">مدیریت کارت‌ها</a><?php endif; ?>
         <?php if ($canEdit && !$blocked && isset($hosts[$id])): ?>
         <form method="post"><input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="gateway" value="<?= $id ?>">

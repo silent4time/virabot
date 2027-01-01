@@ -1142,7 +1142,7 @@ function ps_admin_status_text()
     }
     $tk = (string) ps_setting('hub_token', '');
     $last = json_decode((string) ps_setting('last_run', ''), true);
-    $lastTxt = is_array($last) ? date('Y/m/d H:i', (int) ($last['t'] ?? 0)) : '-';
+    $lastTxt = is_array($last) ? bot_date('Y/m/d H:i', (int) ($last['t'] ?? 0)) : '-';
     return sprintf(ps_t('status_text', "🔄 <b>همگام‌سازی کاربران پنل</b>\n\nحالت: <b>%s</b>\nشناسه این نصب: <code>%s</code>\nآدرس هاب: <code>%s</code>\nتوکن هاب: <code>%s</code>\nآدرس API این نصب: <code>%s</code>\nحساب‌های جدول: %d\nسرویس‌های بدون مالک: %d\nآخرین اجرای کرون: %s\n\nمحلی = فقط جدول همین ربات · هاب = جدول مرکزی + API باز · کلاینت = اتصال به هاب"),
         ps_mode(),
         htmlspecialchars((string) ps_setting('instance_id', ''), ENT_QUOTES, 'UTF-8'),
@@ -1224,7 +1224,7 @@ function virabot_psync_admin_handle()
             $t = ps_t('clients_title', '📋 کلاینت‌های هاب:') . "\n";
             $kb = ['inline_keyboard' => []];
             foreach ($rows as $r) {
-                $t .= "\n#{$r['id']} " . htmlspecialchars($r['name'], ENT_QUOTES, 'UTF-8') . " ({$r['owner_type']}) " . ($r['active'] ? '✅' : '⛔️') . ($r['last_used'] ? ' · ' . date('Y/m/d H:i', (int) $r['last_used']) : '');
+                $t .= "\n#{$r['id']} " . htmlspecialchars($r['name'], ENT_QUOTES, 'UTF-8') . " ({$r['owner_type']}) " . ($r['active'] ? '✅' : '⛔️') . ($r['last_used'] ? ' · ' . bot_date('Y/m/d H:i', (int) $r['last_used']) : '');
                 $kb['inline_keyboard'][] = [['text' => ($r['active'] ? '⛔️ ' : '✅ ') . $r['name'], 'callback_data' => 'psync_cltog_' . (int) $r['id']]];
             }
             if (!$rows) $t .= "\n-";

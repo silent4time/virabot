@@ -645,3 +645,55 @@ function jalali_to_gregorian($jy, $jm, $jd, $mod = '') {
   for ($gm = 0; $gm < 13 and $gd > $sal_a[$gm]; $gm++) $gd -= $sal_a[$gm];
   return ($mod == '') ? array($gy, $gm, $gd) : $gy . $mod . $gm . $mod . $gd;
 }
+
+// Display helpers. Keep Unix timestamps, API payloads and database keys unchanged.
+function vb_jalali_timestamp(string $date, string $zone='Asia/Tehran'): ?int
+{
+    $date=tr_num(trim($date),'en');
+    if(!preg_match('~^(1[2345]\d{2})[/-](\d{1,2})[/-](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$~D',$date,$m))return null;
+    [$y,$mo,$d]=array_map('intval',array_slice($m,1,3));
+    $h=(int)($m[4]??0);$min=(int)($m[5]??0);$sec=(int)($m[6]??0);
+    if($mo<1||$mo>12||$d<1||$d>31||$h>23||$min>59||$sec>59)return null;
+    [$gy,$gm,$gd]=jalali_to_gregorian($y,$mo,$d);
+    if(gregorian_to_jalali($gy,$gm,$gd)!==[$y,$mo,$d])return null;
+    return (new DateTimeImmutable('now',new DateTimeZone($zone)))->setDate($gy,$gm,$gd)->setTime($h,$min,$sec)->getTimestamp();
+}
+
+function vb_jalali_display($input,string $format='Y/m/d H:i:s',?string $zone=null): string
+{
+    $zone=$zone??(function_exists('getBotTimezone')?getBotTimezone():'Asia/Tehran');
+    $raw=tr_num(trim((string)$input),'en');
+    if($raw===''||$raw==='0')return '—';
+    if(ctype_digit($raw)){
+        $ts=(int)$raw;
+        if(strlen($raw)===13)$ts=intdiv($ts,1000);
+    }elseif(preg_match('~^1[2345]\d{2}[/-]~',$raw)){
+        $ts=vb_jalali_timestamp($raw,$zone);
+        if($ts===null)return '—';
+    }elseif(preg_match('~^([12]\d{3})[/-](\d{1,2})[/-](\d{1,2})(?:[T ].*)?$~D',$raw,$m) && checkdate((int)$m[2],(int)$m[3],(int)$m[1])){
+        try{$ts=(new DateTimeImmutable($raw,new DateTimeZone($zone)))->getTimestamp();}
+        catch(Throwable $e){return '—';}
+    }else return '—';
+    $original=date_default_timezone_get();
+    try{return jdate($format,$ts,'',$zone,'en');}
+    finally{date_default_timezone_set($original);}
+}
+
+function vb_stat_range(string $period,int $now,string $zone):array
+{
+    $point=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($zone));
+    $start=$point->setTime(0,0);
+    $end=$point;
+    if($period==='yesterday_stat'){
+        $end=$start->modify('-1 second');
+        $start=$start->modify('-1 day');
+    }elseif(in_array($period,['month_old_stat','month_current_stat'],true)){
+        $first=vb_jalali_timestamp(vb_jalali_display($now,'Y/m',$zone).'/01',$zone);
+        $start=$point->setTimestamp($first);
+        if($period==='month_old_stat'){
+            $end=$start->modify('-1 second');
+            $start=$point->setTimestamp(vb_jalali_timestamp(vb_jalali_display($first-1,'Y/m',$zone).'/01',$zone));
+        }
+    }
+    return [$start->getTimestamp(),$end->getTimestamp(),vb_jalali_display($start->getTimestamp(),'Y/m/d H:i:s',$zone),vb_jalali_display($end->getTimestamp(),'Y/m/d H:i:s',$zone)];
+}

@@ -8,7 +8,7 @@ function panel_backup_path(): string
     if (!is_dir($dir)) {
         mkdir($dir, 0700, true);
     }
-    return $dir . '/backup_' . date('Y-m-d_His') . '.sql';
+    return $dir . '/backup_' . jdate('Y-m-d_His',time(),'','Asia/Tehran','en') . '.sql';
 }
 
 function panel_mysql_cnf(string $dbhost, string $dbuser, string $dbpass): string

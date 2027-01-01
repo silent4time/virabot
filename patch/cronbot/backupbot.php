@@ -130,7 +130,7 @@ function mv_pdo_dump($pdo, $dbname, $outfile)
 }
 
 $destination = __DIR__;
-$backup_file_name = $destination . '/backup_' . date('Y-m-d_His') . '.sql';
+$backup_file_name = $destination . '/backup_' . jdate('Y-m-d_His',time(),'','Asia/Tehran','en') . '.sql';
 $dbhost = empty($dbhost) ? 'localhost' : $dbhost;
 
 // Prefer defaults-extra-file so password is not visible in process list / shell breakage

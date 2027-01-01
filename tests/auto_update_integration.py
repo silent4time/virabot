@@ -221,12 +221,17 @@ def main():
     assert json.loads((args.app/"panel/manifest.webmanifest").read_text())["display"]=="standalone"
     icon = php(args.app, "panel/favicon.php")
     assert icon.startswith(b"\x89PNG") and icon[16:20] == icon[20:24]
-    for page in ("index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
+    for page in ("users","index", "deposit", "gateways", "cards", "receipts", "reports", "team", "network", "messages", "health","service","about","events","search","security"):
         html = php(args.app, "-d", "disable_functions=curl_exec", "-r", """
             function mv_secure_session() {}
             $_SESSION=['v6_owner'=>'712345','admin_user'=>'fixture-admin','flash_success'=>'fixture'];
             $_SERVER['REQUEST_METHOD']='GET';
             $_SERVER['SCRIPT_NAME']='/panel/'.$argv[1].'.php';
+            if ($argv[1]==='users') {
+                register_shutdown_function(function(){
+                    if(safe_date(strtotime('2026-12-31 12:00:00 Asia/Tehran'))!=='1405/10/10')exit(1);
+                });
+            }
             if ($argv[1]==='search') $_GET['q']='fixture';
             $_SERVER['HTTP_HOST']='example.invalid';
             chdir('panel');
@@ -280,7 +285,7 @@ def main():
             cache.unlink(missing_ok=True)
         else:
             cache.write_bytes(previous)
-    print("Verified fifteen panel routes, network registrations and favicon against MariaDB.")
+    print("Verified sixteen panel routes, network registrations and favicon against MariaDB.")
     assert (args.app / "config.php").read_bytes() == config_before
     db_assertions(args.app, "SELECT account_number FROM card_number WHERE namecard='ci-fixture'", "00012345")
     dump = args.app / "storage/update-backups" / job_id / "database.sql.gz"

@@ -25,7 +25,7 @@ try {
 try {
     $pendingPay = db_count($pdo, "SELECT COUNT(*) FROM Payment_report WHERE payment_Status='waiting'");
   require_once __DIR__.'/../jdf.php';
-  $txToday = db_count($pdo, "SELECT COUNT(*) FROM Payment_report WHERE time LIKE ?", [bot_date('Y/m/d').'%']);
+  $txToday = db_count($pdo, "SELECT COUNT(*) FROM Payment_report WHERE time LIKE ? OR time LIKE ?", [safe_date(time()).'%',date('Y/m/d').'%']);
 } catch (Exception $e) {
 }
 

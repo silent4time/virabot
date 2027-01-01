@@ -224,7 +224,7 @@ include __DIR__ . '/inc/layout_head.php';
                 <div class="kv">
                     <span class="kv-key"><?= $textbotlang['panel']['settingsApplyThemeBtn'] ?></span>
                     <span class="kv-val">
-                        <?= isset($_SESSION['login_time']) ? date('Y/m/d H:i:s', $_SESSION['login_time']) : '—' ?>
+                        <?= isset($_SESSION['login_time']) ? safe_date($_SESSION['login_time'],'Y/m/d H:i:s') : '—' ?>
                     </span>
                 </div>
                 <div class="kv">
@@ -256,7 +256,7 @@ include __DIR__ . '/inc/layout_head.php';
                 ['MySQL', $dbVer],
                 [$textbotlang['panel']['settingsWebServer'], $_SERVER['SERVER_SOFTWARE'] ?? '—'],
                 [$textbotlang['panel']['settingsCurrentAdmin'], $_SESSION['admin_user']],
-                [$textbotlang['panel']['settingsServerTime'], date('Y/m/d H:i:s')],
+                [$textbotlang['panel']['settingsServerTime'], safe_date(time(),'Y/m/d H:i:s')],
                 [$textbotlang['panel']['settingsPhpMemory'], ini_get('memory_limit')],
             ];
             foreach ($sysInfo as [$key, $value]):

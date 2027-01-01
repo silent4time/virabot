@@ -456,10 +456,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     $statisticsall = sprintf($textbotlang['Admin']['adminphp']['msg_account_user_amount_volume_1'], $count_order, $sum_order, $count_extend, $sum_extend, $count_extra_volume, $sum_extra_volume, $count_extra_time, $sum_extrat_time, $count_change_location, $sum_change_location, $count_test, $countextendday);
     Editmessagetext($from_id, $message_id, $statisticsall, $keyboard_stat, 'HTML');
 } elseif ($datain == "yesterday_stat") {
-    $start_time = date('Y/m/d', strtotime("-1 days")) . " 00:00:00";
-    $end_time = date('Y/m/d', strtotime("-1 days")) . " 23:59:59";
-    $start_time_timestamp = strtotime($start_time);
-    $end_time_timestamp = strtotime($end_time);
+    [$start_time_timestamp,$end_time_timestamp,$start_time,$end_time]=vb_stat_range($datain,time(),getBotTimezone());
     $sql = "SELECT COUNT(*) AS count,SUM(price_product) as sum FROM invoice WHERE (time_sell BETWEEN :requestedDate AND :requestedDateend) AND Status != 'Unpaid'  AND name_product != '{$textbotlang['Admin']['adminphp']['db_test_service_name']}'";
     $stmt = $pdo->prepare($sql);
     $stmt->bindParam(':requestedDate', $start_time_timestamp);
@@ -514,10 +511,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     $statisticsall = sprintf($textbotlang['Admin']['adminphp']['msg_account_user_amount_volume_2'], $start_time, $end_time, $count_order, $sum_order, $count_extend, $sum_extend, $count_extra_volume, $sum_extra_volume, $count_extra_time, $sum_extrat_time, $count_change_location, $sum_change_location, $count_test, $countuser_new);
     Editmessagetext($from_id, $message_id, $statisticsall, $keyboard_stat, 'HTML');
 } elseif ($datain == "today_stat") {
-    $start_time = date('Y/m/d') . " 00:00:00";
-    $end_time = date('Y/m/d H:i:s');
-    $start_time_timestamp = strtotime($start_time);
-    $end_time_timestamp = strtotime($end_time);
+    [$start_time_timestamp,$end_time_timestamp,$start_time,$end_time]=vb_stat_range($datain,time(),getBotTimezone());
     $sql = "SELECT COUNT(*) AS count,SUM(price_product) as sum FROM invoice WHERE (time_sell BETWEEN :requestedDate AND :requestedDateend) AND Status != 'Unpaid' AND name_product != '{$textbotlang['Admin']['adminphp']['db_test_service_name']}'";
     $stmt = $pdo->prepare($sql);
     $stmt->bindParam(':requestedDate', $start_time_timestamp);
@@ -572,12 +566,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     $statisticsall = sprintf($textbotlang['Admin']['adminphp']['msg_account_user_amount_volume_3'], $start_time, $end_time, $count_order, $sum_order, $count_extend, $sum_extend, $count_extra_volume, $sum_extra_volume, $count_extra_time, $sum_extrat_time, $count_change_location, $sum_change_location, $count_test, $countuser_new);
     Editmessagetext($from_id, $message_id, $statisticsall, $keyboard_stat, 'HTML');
 } elseif ($datain == "month_old_stat") {
-    $firstDayLastMonth = new DateTime('first day of last month');
-    $lastDayLastMonth = new DateTime('last day of last month');
-    $start_time = $firstDayLastMonth->format('Y/m/d');
-    $end_time = $lastDayLastMonth->format('Y/m/d');
-    $start_time_timestamp = strtotime($start_time);
-    $end_time_timestamp = strtotime($end_time);
+    [$start_time_timestamp,$end_time_timestamp,$start_time,$end_time]=vb_stat_range($datain,time(),getBotTimezone());
     $sql = "SELECT COUNT(*) AS count,SUM(price_product) as sum FROM invoice WHERE (time_sell BETWEEN :requestedDate AND :requestedDateend) AND Status != 'Unpaid'  AND name_product != '{$textbotlang['Admin']['adminphp']['db_test_service_name']}'";
     $stmt = $pdo->prepare($sql);
     $stmt->bindParam(':requestedDate', $start_time_timestamp);
@@ -632,12 +621,7 @@ if (in_array($text, $textadmin) || $datain == "admin") {
     $statisticsall = sprintf($textbotlang['Admin']['adminphp']['msg_account_user_amount_volume_4'], $start_time, $end_time, $count_order, $sum_order, $count_extend, $sum_extend, $count_extra_volume, $sum_extra_volume, $count_extra_time, $sum_extrat_time, $count_change_location, $sum_change_location, $count_test, $countuser_new);
     Editmessagetext($from_id, $message_id, $statisticsall, $keyboard_stat, 'HTML');
 } elseif ($datain == "month_current_stat") {
-    $firstDayLastMonth = new DateTime('first day of this month');
-    $lastDayLastMonth = new DateTime('last day of this month');
-    $start_time = $firstDayLastMonth->format('Y/m/d');
-    $end_time = $lastDayLastMonth->format('Y/m/d');
-    $start_time_timestamp = strtotime($start_time);
-    $end_time_timestamp = strtotime($end_time);
+    [$start_time_timestamp,$end_time_timestamp,$start_time,$end_time]=vb_stat_range($datain,time(),getBotTimezone());
     $sql = "SELECT COUNT(*) AS count,SUM(price_product) as sum FROM invoice WHERE (time_sell BETWEEN :requestedDate AND :requestedDateend) AND Status != 'Unpaid'  AND name_product != '{$textbotlang['Admin']['adminphp']['db_test_service_name']}'";
     $stmt = $pdo->prepare($sql);
     $stmt->bindParam(':requestedDate', $start_time_timestamp);
@@ -5582,7 +5566,7 @@ $cfgBody2 = preg_replace(
     $iduser = $dataget[1];
     $PaymentUsers = select("Payment_report", "*", "id_user", $iduser, "fetchAll");
     foreach ($PaymentUsers as $paymentUser) {
-        $text_order = sprintf($textbotlang['Admin']['adminphp']['msg_user_payment_amount_date_1'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], $paymentUser['time']);
+        $text_order = sprintf($textbotlang['Admin']['adminphp']['msg_user_payment_amount_date_1'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], vb_jalali_display($paymentUser['time']));
         sendmessage($from_id, $text_order, null, 'HTML');
     }
     sendmessage($from_id, $textbotlang['Admin']['manageUser']['sendPaymentList'], $keyboardadmin, 'HTML');
@@ -6296,9 +6280,9 @@ $cfgBody2 = preg_replace(
                 'gift_time' => $textbotlang['Admin']['adminphp']['btn_time'],
                 'gift_volume' => $textbotlang['Admin']['adminphp']['btn_volume']
             ][$extend['type']];
-            $time_jalali = jdate('Y/m/d H:i:s', strtotime($extend['time']));
+            $time_jalali = vb_jalali_display($extend['time']);
 
-            $extendtext = sprintf($textbotlang['Admin']['adminphp']['msg_service_user_amount'], $extend_type, $extend['time'], $time_jalali, $extend['price'], $extend['id_user'], $extend['username']);
+            $extendtext = sprintf($textbotlang['Admin']['adminphp']['msg_service_user_amount'], $extend_type, $time_jalali, $extend['price'], $extend['id_user'], $extend['username']);
             sendmessage($from_id, $extendtext, null, 'HTML');
         }
     }
@@ -6590,22 +6574,27 @@ $cfgBody2 = preg_replace(
     $result = $pdo->query($sql);
 
     $col = 1;
-    $headers = array_keys($result->fetch(PDO::FETCH_ASSOC));
+    $firstRow = $result->fetch(PDO::FETCH_ASSOC);
+    $headers = array_keys($firstRow ?: []);
     foreach ($headers as $header) {
         $sheet->setCellValue([$col, 1], $header);
         $col++;
     }
 
     $row = 2;
-    while ($row_data = $result->fetch(PDO::FETCH_ASSOC)) {
+    for ($row_data=$firstRow; $row_data; $row_data=$result->fetch(PDO::FETCH_ASSOC)) {
         $col = 1;
-        foreach ($row_data as $value) {
+        foreach ($row_data as $column=>$value) {
+            if (in_array($column,['time_sell','register','time','at_updated','expire','created_at','updated_at'],true) && $value) {
+                $formatted=vb_jalali_display($value);
+                if($formatted!=='—')$value=$formatted;
+            }
             $sheet->setCellValue([$col, $row], $value);
             $col++;
         }
         $row++;
     }
-    $date = date("Y-m-d");
+    $date = bot_date('Y-m-d');
     $filename = "users_{$date}.xlsx";
     $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
     $writer->save($filename);
@@ -6624,22 +6613,27 @@ $cfgBody2 = preg_replace(
     $result = $pdo->query($sql);
 
     $col = 1;
-    $headers = array_keys($result->fetch(PDO::FETCH_ASSOC));
+    $firstRow = $result->fetch(PDO::FETCH_ASSOC);
+    $headers = array_keys($firstRow ?: []);
     foreach ($headers as $header) {
         $sheet->setCellValue([$col, 1], $header);
         $col++;
     }
 
     $row = 2;
-    while ($row_data = $result->fetch(PDO::FETCH_ASSOC)) {
+    for ($row_data=$firstRow; $row_data; $row_data=$result->fetch(PDO::FETCH_ASSOC)) {
         $col = 1;
-        foreach ($row_data as $value) {
+        foreach ($row_data as $column=>$value) {
+            if (in_array($column,['time_sell','register','time','at_updated','expire','created_at','updated_at'],true) && $value) {
+                $formatted=vb_jalali_display($value);
+                if($formatted!=='—')$value=$formatted;
+            }
             $sheet->setCellValue([$col, $row], $value);
             $col++;
         }
         $row++;
     }
-    $date = date("Y-m-d");
+    $date = bot_date('Y-m-d');
     $filename = "invoice_{$date}.xlsx";
     $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
     $writer->save($filename);
@@ -6658,22 +6652,27 @@ $cfgBody2 = preg_replace(
     $result = $pdo->query($sql);
 
     $col = 1;
-    $headers = array_keys($result->fetch(PDO::FETCH_ASSOC));
+    $firstRow = $result->fetch(PDO::FETCH_ASSOC);
+    $headers = array_keys($firstRow ?: []);
     foreach ($headers as $header) {
         $sheet->setCellValue([$col, 1], $header);
         $col++;
     }
 
     $row = 2;
-    while ($row_data = $result->fetch(PDO::FETCH_ASSOC)) {
+    for ($row_data=$firstRow; $row_data; $row_data=$result->fetch(PDO::FETCH_ASSOC)) {
         $col = 1;
-        foreach ($row_data as $value) {
+        foreach ($row_data as $column=>$value) {
+            if (in_array($column,['time_sell','register','time','at_updated','expire','created_at','updated_at'],true) && $value) {
+                $formatted=vb_jalali_display($value);
+                if($formatted!=='—')$value=$formatted;
+            }
             $sheet->setCellValue([$col, $row], $value);
             $col++;
         }
         $row++;
     }
-    $date = date("Y-m-d");
+    $date = bot_date('Y-m-d');
     $filename = "Payment_report_{$date}.xlsx";
     $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
     $writer->save($filename);
@@ -9703,7 +9702,7 @@ elseif ($text == $textbotlang['keyboard']['hidePanelForUser'] && $adminrulecheck
         ));
         return;
     }
-    $text_order = sprintf($textbotlang['Admin']['adminphp']['msg_user_payment_amount_date_2'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], $paymentUser['time']);
+    $text_order = sprintf($textbotlang['Admin']['adminphp']['msg_user_payment_amount_date_2'], $paymentUser['id_order'], $paymentUser['id_user'], $paymentUser['price'], $paymentUser['payment_Status'], $paymentUser['Payment_Method'], vb_jalali_display($paymentUser['time']));
     sendmessage($from_id, $text_order, null, 'HTML');
 } elseif ($text == $textbotlang['keyboard']['setInbound']) {
     sendmessage($from_id, $textbotlang['Admin']['adminphp']['ask_send_panel_user_4'], $backadmin, 'HTML');

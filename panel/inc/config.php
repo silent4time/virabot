@@ -21,6 +21,7 @@ if (!function_exists('mv_secure_session')) {
 
 require __DIR__ . '/../../config.php';
 require __DIR__ . '/../../function.php';
+require_once __DIR__.'/../../jdf.php';
 
 // Panel UI language strings (loaded from lang/fa.php via languagechange())
 $textbotlang = languagechange();
@@ -135,11 +136,7 @@ function trunc(string $str, int $max = 30): string
 
 function safe_date($ts, string $fmt = 'Y/m/d'): string
 {
-    if (!$ts)
-        return '—';
-    if (!is_numeric($ts))
-        return htmlspecialchars((string) $ts);
-    return date($fmt, (int) $ts);
+    return vb_jalali_display($ts,$fmt);
 }
 function check_login_rate(string $ip): bool
 {

@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <div class="auth-mark">
         <img src="virabot-logo.png" alt="Virabot" style="width:min(540px,96%);height:auto;display:block;margin:28vh auto 0">
       </div>
-      <div class="auth-foot">© <?= date('Y') ?> · Virabot · <a style="color:#f5c518 !important" href="https://github.com/silent4time/virabot">لینک پروژه در گیتهاب</a></div>
+      <div class="auth-foot">© <?= safe_date(time(),'Y') ?> · Virabot · <a style="color:#f5c518 !important" href="https://github.com/silent4time/virabot">لینک پروژه در گیتهاب</a></div>
     </aside>
     <main class="auth-main">
       <div class="auth-box" style="animation:fadeUp .5s ease-out">
