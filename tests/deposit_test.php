@@ -267,7 +267,8 @@ $rep = array_values(array_filter($CALLS['tg'], function ($c) {
     return $c['m'] === 'sendmessage' && ($c['d']['chat_id'] ?? '') === '-100777';
 }));
 check(count($rep) === 1 && strpos($rep[0]['d']['text'], 'تأیید خودکار') !== false && strpos($rep[0]['d']['text'], '#' . $d1) !== false && (int) $rep[0]['d']['message_thread_id'] === 9, 'one report-channel line «تأیید خودکار … واریز #id» in topic paymentreport');
-check(count($CALLS['edit']) === 2 && $CALLS['edit'][0]['kb'] === '{"inline_keyboard":[]}' && (int) $pdo->query("SELECT COUNT(*) FROM payment_admin_notices")->fetchColumn() === 0, 'stored admin notices edited to «خودکار تأیید شد» with an empty keyboard');
+$receiptKeys=array_filter($CALLS['tg'],fn($c)=>$c['m']==='editMessageReplyMarkup' && $c['d']['reply_markup']==='{"inline_keyboard":[]}');
+check(count($CALLS['edit']) === 0 && count($receiptKeys)===2 && (int) $pdo->query("SELECT COUNT(*) FROM payment_admin_notices")->fetchColumn() === 0, 'stored admin notices edited to «خودکار تأیید شد» with an empty keyboard');
 $adminMsgs = array_filter($CALLS['send'], function ($c) {
     return in_array($c['chat'], ['555', '557'], true);
 });

@@ -19,9 +19,32 @@ if (isset($pdo) && $pdo instanceof PDO) {
 }
 $closeReviewedNotice = static function ($chatId, $messageId) {
     $target = ['chat_id' => $chatId, 'message_id' => $messageId];
-    $deleted = telegram('deleteMessage', $target);
-    if (empty($deleted['ok'])) {
-        telegram('editMessageReplyMarkup', $target + ['reply_markup' => '{"inline_keyboard":[]}']);
+    telegram('editMessageReplyMarkup', $target + ['reply_markup' => '{"inline_keyboard":[]}']);
+};
+
+$finishReceipt = static function ($order, $paid, $duplicate, $status = null) {
+    global $pdo, $update, $from_id, $message_id, $callback_query_id;
+    $msg = $update['callback_query']['message'] ?? [];
+    $chat = $from_id; // Bale private chats use the internal offset, unlike the raw callback.
+    if (in_array($msg['chat']['type'] ?? '', ['group','supergroup','channel'], true)) {
+        $chat = $msg['chat']['id'];
+        if (($GLOBALS['CURRENT_PLATFORM'] ?? '') === 'bale') $chat = toBaleInternalId($chat);
+    }
+    if ($duplicate) {
+        telegram('answerCallbackQuery', [
+            'callback_query_id' => $callback_query_id,
+            'text' => $paid ? 'این تراکنش قبلاً توسط مدیر دیگری تأیید شده است.' : 'این تراکنش قبلاً توسط مدیر دیگری رد شده است.',
+            'show_alert' => true,
+        ]);
+    }
+    $rows = $msg['reply_markup']['inline_keyboard'] ?? [];
+    $ok = vb_receipt_result($chat, $message_id, (string)$order, $rows, $status);
+    // Other bots keep their receipt until their own callback reads the final payment state.
+    if ($ok) {
+        try {
+            $pdo->prepare('DELETE FROM payment_admin_notices WHERE id_order=? AND chat_id=? AND message_id=?')
+                ->execute([$order, $chat, $message_id]);
+        } catch (Throwable $ignored) {}
     }
 };
 
@@ -3330,16 +3353,9 @@ $cfgBody2 = preg_replace(
         ));
         return;
     }
-    $Confirm_pay = json_encode([
-        'inline_keyboard' => [
-            [
-                ['text' => $textbotlang['keyboard']['confirmed'], 'callback_data' => "confirmpaid"],
-            ],
-            [
-                ['text' => $textbotlang['keyboard']['userManagementBtn'], 'callback_data' => "manageuser_" . $Payment_report['id_user']],
-            ]
-        ]
-    ]);
+    // DirectPayment reaches its notice only after the requested operation succeeds.
+    $fulfilled = false;
+    $Confirm_pay = static function () use (&$fulfilled) { $fulfilled = true; };
     $confirmResult = vb_payment_confirm((string) $order_id, ['by' => 'admin', 'admin_id' => $from_id]);
     $confirmCode = $confirmResult['code'] ?? '';
     try{
@@ -3369,23 +3385,19 @@ $cfgBody2 = preg_replace(
         return;
     }
     if ($confirmCode === 'already_paid' || $confirmCode === 'rejected_state') {
-        telegram('answerCallbackQuery', array(
-            'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
-            'show_alert' => true,
-            'cache_time' => 5,
-        ));
-        if ($confirmCode === 'rejected_state') {
-            $closeReviewedNotice($from_id, $message_id);
-            return;
-        }
-        $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select", ['cache' => false]);
-        $textconfrom = sprintf($textbotlang['Admin']['adminphp']['ok_user_admin_payment'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], number_format($Payment_report['price']));
-        Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+        $finishReceipt($order_id, $confirmCode === 'already_paid', true);
         return;
     }
     if ($confirmCode === 'confirmed') {
-        vb_dep_close_notices($pdo, (string)$order_id, '✅ تأیید مدیر');
+        $status = !$fulfilled ? '✅ پرداخت تأیید شد.' : match (explode('|', (string)$Payment_report['id_invoice'])[0]) {
+            'getconfigafterpay' => '✅ پرداخت تأیید شد و سرویس ساخته شد.',
+            'getextenduser' => '✅ پرداخت تأیید شد و سرویس تمدید شد.',
+            'getextravolumeuser' => '✅ پرداخت تأیید شد و حجم اضافه شد.',
+            'getextratimeuser' => '✅ پرداخت تأیید شد و زمان اضافه شد.',
+            default => '✅ پرداخت تأیید شد و کیف پول شارژ شد.',
+        };
+        $finishReceipt($order_id, true, false, $status);
+        return;
     }
     if ($confirmCode === 'fulfil_failed') {
         sendmessage($from_id, vb_dep_t('deposit_fulfil_failed_admin', htmlspecialchars((string) $order_id), !empty($confirmResult['compensated']) ? vb_dep_t('deposit_fulfil_reverted') : vb_dep_t('deposit_fulfil_kept')), null, 'HTML');
@@ -3413,13 +3425,7 @@ $cfgBody2 = preg_replace(
         return;
     }
     if ($Payment_report['payment_Status'] == "reject" || $Payment_report['payment_Status'] == "paid") {
-        telegram('answerCallbackQuery', array(
-            'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedPayment'],
-            'show_alert' => true,
-            'cache_time' => 5,
-        ));
-        $closeReviewedNotice($from_id, $message_id);
+        $finishReceipt($id_order, $Payment_report['payment_Status'] === 'paid', true);
         return;
     }
     update("user", "Processing_value", $Payment_report['id_user'], "id", $from_id);
@@ -3429,11 +3435,10 @@ $cfgBody2 = preg_replace(
         $pdo->prepare('INSERT INTO vb_panel_log(actor,event,reference,created) VALUES(?,?,?,?)')
             ->execute([$from_id,($auditPlatform??'telegram').'.receipt.reject',$id_order,time()]);
     }catch(Throwable $ignored){}
-    vb_dep_close_notices($pdo, (string)$id_order, 'رد مدیر');
+    $finishReceipt($id_order, false, false, '❌ پرداخت رد شد.');
 
     sendmessage($from_id, $textbotlang['Admin']['Payment']['reasonRejecting'], $backadmin, 'HTML');
     step('reject-dec', $from_id);
-    $closeReviewedNotice($from_id, $message_id);
 } elseif ($user['step'] == "reject-dec") {
     $Payment_report = select("Payment_report", "*", "id_order", $user['Processing_value_one'], "select");
     update("Payment_report", "dec_not_confirmed", $text, "id_order", $user['Processing_value_one']);

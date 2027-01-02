@@ -28,9 +28,15 @@ if(function_exists('sodium_crypto_secretbox')){
     check6(v6_second($pdo,7,$recovery) && !v6_second($pdo,7,$recovery),'recovery');
 }
 require_once __DIR__.'/../patch/deposit.php';
-function Editmessagetext($chat,$mid,$text,$keyboard){
+function telegram($method,$args){
+    $chat=$args['chat_id'];
     if(($GLOBALS['unavailable']??'')===(string)$chat)return ['ok'=>false];
-    $GLOBALS['edits'][(string)$chat]=[$mid,$text,json_decode($keyboard,true)];
+    if($method==='editMessageReplyMarkup'){
+        $GLOBALS['edits'][$chat]=[$args['message_id'],'',json_decode($args['reply_markup'],true)];
+    }elseif($method==='sendMessage'){
+        check6($args['reply_to_message_id']===$GLOBALS['edits'][$chat][0],'reply to original');
+        $GLOBALS['edits'][$chat][1]=$args['text'];
+    }else throw new RuntimeException($method);
     return ['ok'=>true];
 }
 $pdo->exec('CREATE TABLE payment_admin_notices(id_order TEXT,chat_id TEXT,message_id INTEGER,platform TEXT)');
