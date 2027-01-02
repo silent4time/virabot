@@ -541,6 +541,11 @@ try {
     if(!$pdo->query("SHOW COLUMNS FROM marzban_panel LIKE 'renew_same_only'")->fetch()){
         $pdo->exec("ALTER TABLE marzban_panel ADD COLUMN renew_same_only TINYINT NOT NULL DEFAULT 0");
     }
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_order_attempts (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,invoice_id VARCHAR(200) NOT NULL,
+        user_id VARCHAR(200) NOT NULL,payment_id BIGINT UNSIGNED NULL,
+        result VARCHAR(24) NOT NULL,reason VARCHAR(100) NOT NULL,created INT NOT NULL,
+        KEY by_invoice(invoice_id(64)), KEY by_payment(payment_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS vb_software (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,title VARCHAR(80) NOT NULL,filename VARCHAR(180) NOT NULL,
         bytes BIGINT UNSIGNED NOT NULL,storage_key CHAR(48) NOT NULL UNIQUE,token CHAR(32) NOT NULL UNIQUE,

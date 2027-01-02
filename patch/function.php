@@ -1022,6 +1022,32 @@ function outputlink($text)
  * U7: DirectPayment edits the admin's ✅/❌ message only when it was called from that
  * callback. Auto-confirm (API/cron) calls it with $from_id = $message_id = 0: no edit then.
  */
+function vb_order_attempt(PDO $pdo,$invoice,$user,$response,$payment=null):void
+{
+    if(!$invoice || !$user)return;
+    try{
+        $result=!empty($response['_nvpanel_hold'])?'pending':
+            (!empty($response['username']) && ($response['status']??'')!=='Unsuccessful'?'created':'failed');
+        $reason='';
+        if($result==='failed'){
+            // Never store upstream payloads, subscription links or credentials.
+            $message=json_encode([$response['msg']??'', $response['http_code']??'', $response['error']??''],JSON_UNESCAPED_UNICODE);
+            $reason=match(true){
+                (bool)preg_match('/401|unauthorized|invalid token/i',$message)=>'اطلاعات ورود پنل پذیرفته نشد',
+                (bool)preg_match('/403|forbidden/i',$message)=>'مجوز ساخت سرویس کافی نیست',
+                (bool)preg_match('/timeout|timed out/i',$message)=>'زمان پاسخ پنل تمام شد',
+                (bool)preg_match('/already exists|duplicate|reserved|تکراری/i',$message)=>'نام کاربری تکراری یا رزرو شده است',
+                (bool)preg_match('/capacity|quota|ظرفیت/i',$message)=>'ظرفیت پنل کافی نیست',
+                (bool)preg_match('/insufficient|موجودی/i',$message)=>'اعتبار کافی نیست',
+                (bool)preg_match('/certificate|SSL|TLS/i',$message)=>'خطای گواهی اتصال پنل',
+                default=>'پنل ساخت سرویس را تأیید نکرد. علت دقیق مشخص نیست',
+            };
+        }
+        $pdo->prepare('INSERT INTO vb_order_attempts(invoice_id,user_id,payment_id,result,reason,created) VALUES(?,?,?,?,?,?)')
+            ->execute([$invoice,$user,$payment,$result,$reason,time()]);
+    }catch(Throwable $e){error_log('Order attempt logging failed');}
+}
+
 function vb_dp_edit_notice($chat_id, $message_id, $text, $keyboard)
 {
     if (empty($chat_id) || empty($message_id) || (int) $message_id <= 0) {
@@ -1098,6 +1124,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
             'limit_ip' => $maxUsersBuy,
         );
         $dataoutput = vb_sync_create_user($ManagePanel, $marzban_list_get['name_panel'], $info_product['code_product'], $username_ac, $datac, $Balance_id['id']);
+        vb_order_attempt($pdo,$get_invoice['id_invoice']??null,$Balance_id['id'],$dataoutput,$Payment_report['id']??null);
         if (!empty($dataoutput['_nvpanel_hold'])) {
             sendmessage($Balance_id['id'], "پرداخت ثبت شد ولی ساخت سرویس ViraNet هنوز قطعی نیست.\nمبلغ برنگشته و خرید تازه‌ای زده نمی‌شود.\n" . ($dataoutput['msg'] ?? ''), $keyboard, 'HTML');
             return;

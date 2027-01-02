@@ -8,15 +8,15 @@ $search = trim($_GET['q'] ?? '');
 $status = $_GET['status'] ?? '';
 $page = max(1, (int) ($_GET['page'] ?? 1));
 require_once __DIR__.'/inc/table_sort.php';
-$tableOrder=vb_table_order(['CAST(time_sell AS DECIMAL(30,4))', 'CAST(id_user AS DECIMAL(30,4))', '`name_product`', 'CAST(price_product AS DECIMAL(30,4))', 'CAST(time_sell AS DECIMAL(30,4))', '`Status`'],'time_sell DESC','id_invoice');
+$tableOrder=vb_table_order(['id_invoice', 'CAST(id_user AS DECIMAL(30,4))', '`name_product`', 'CAST(price_product AS DECIMAL(30,4))', 'CAST(time_sell AS DECIMAL(30,4))', '`Status`'],'time_sell DESC','id_invoice');
 $perPage = 30;
 $offset = ($page - 1) * $perPage;
 
 $where = [];
 $params = [];
 if ($search !== '') {
-  $where[] = "(id_user LIKE ? OR COALESCE(name_product,'') LIKE ? OR COALESCE(username,'') LIKE ?)";
-  $params = ["%$search%", "%$search%", "%$search%"];
+  $where[] = "(id_invoice LIKE ? OR id_user LIKE ? OR COALESCE(name_product,'') LIKE ? OR COALESCE(username,'') LIKE ?)";
+  $params = ["%$search%", "%$search%", "%$search%", "%$search%"];
 }
 if ($status !== '') {
 
@@ -59,7 +59,7 @@ include __DIR__ . '/inc/layout_head.php';
         onchange="document.getElementById('invoiceForm').submit()">
         <option value=""><?= $textbotlang['panel']['invoiceAllStatuses'] ?></option>
         <?php foreach ($statusMap as $k => [$_, $lbl]): ?>
-          <option value="<?= $k ?>" <?= $status === $k ? 'selected' : '' ?>><?= $lbl ?></option>
+          <option value="<?= $k ?>" <?= $status === $k ? 'selected' : '' ?>><?= htmlspecialchars($lbl,ENT_QUOTES) ?></option>
         <?php endforeach; ?>
       </select>
       <div class="search-box" style="min-width:240px">
@@ -79,7 +79,7 @@ include __DIR__ . '/inc/layout_head.php';
     <table data-paged class="tbl-md">
       <thead>
         <tr>
-          <th>#</th>
+          <th>شماره سفارش</th>
           <th><?= $textbotlang['panel']['invoiceColUser'] ?></th>
           <th><?= $textbotlang['panel']['invoiceColProduct'] ?></th>
           <th><?= $textbotlang['panel']['invoiceColPrice'] ?></th>
@@ -110,12 +110,12 @@ include __DIR__ . '/inc/layout_head.php';
             [$cls, $lbl] = $statusMap[$st] ?? ['tag-plain', $st ?: '—'];
             ?>
             <tr>
-              <td class="cf"><?= $i++ ?></td>
+              <td dir="ltr"><?php if($navOwner): ?><a href="order.php?invoice=<?=rawurlencode($inv['id_invoice'])?>"><?php endif ?><?=htmlspecialchars($inv['id_invoice'],ENT_QUOTES)?><?php if($navOwner): ?></a><?php endif ?></td>
               <td class="cm"><?= htmlspecialchars($inv['id_user'] ?? '—') ?></td>
               <td class="cs"><?= htmlspecialchars(trunc($inv['name_product'] ?? '—', 28)) ?></td>
               <td class="cn cs"><?= number_format((int) ($inv['price_product'] ?? 0)) ?> <span class="cf"><?= $textbotlang['panel']['invoiceColTrackingCode'] ?></span></td>
               <td class="cf"><?= safe_date($inv['time_sell'] ?? null, 'Y/m/d') ?></td>
-              <td><span class="tag <?= $cls ?>"><?= $lbl ?></span></td>
+              <td><span class="tag <?= $cls ?>"><?= htmlspecialchars($lbl,ENT_QUOTES) ?></span></td>
             </tr>
           <?php endforeach; endif; ?>
       </tbody>

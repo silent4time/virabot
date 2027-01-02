@@ -4295,6 +4295,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         ]
     ];
     $dataoutput = vb_sync_create_user($ManagePanel, $marzban_list_get['name_panel'], $info_product['code_product'], $username_ac, $datac, $from_id);
+    vb_order_attempt($pdo,$randomString,$from_id,$dataoutput);
     if (!isset($dataoutput['username']) || $dataoutput['username'] === null || $dataoutput['username'] === '') {
         $errorMessage = $dataoutput['msg'] ?? 'unknown error';
         if (is_array($errorMessage) || is_object($errorMessage)) {

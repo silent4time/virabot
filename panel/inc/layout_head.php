@@ -175,9 +175,9 @@ button.column-sort{display:inline-flex;align-items:center;gap:6px;white-space:no
             <span class="nav-icon"><?= icon('server') ?></span><span
               class="nav-label"><?= $textbotlang['panel']['layoutMenuSectionFinancial'] ?></span>
           </a>
-          <details <?= in_array($activeNav,['product','categories','discounts'],true)?'open':'' ?>>
+          <details <?= in_array($activeNav,['product','categories','discounts','software'],true)?'open':'' ?>>
           <summary class="nav-item" style="cursor:pointer"><span class="nav-icon"><?= icon('package') ?></span><span class="nav-label">محصولات ▾</span></summary>
-          <?php foreach(['product'=>'فهرست محصولات','product.php?add=1'=>'افزودن محصول']+($navOwner?['categories'=>'مدیریت دسته‌بندی‌ها','discounts'=>'مدیریت تخفیف‌ها']:[]) as $path=>$caption): ?>
+          <?php foreach(['product'=>'فهرست محصولات','product.php?add=1'=>'افزودن محصول']+($navOwner?['software'=>'نرم‌افزارها','categories'=>'مدیریت دسته‌بندی‌ها','discounts'=>'مدیریت تخفیف‌ها']:[]) as $path=>$caption): ?>
           <a href="<?= $path==='product.php?add=1'?$path:$path.'.php' ?>" class="nav-item <?= $activeNav===$path?'active':'' ?>"><span class="nav-label"><?= $caption ?></span></a>
           <?php endforeach; ?></details>
           <details <?= in_array($activeNav,['cards','gateways','viraypay','reports','receipts','payment'],true)?'open':'' ?>>
