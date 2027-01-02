@@ -14,7 +14,9 @@ if($_SERVER['REQUEST_METHOD']==='POST' && vp_input('decision')==='retry_notices'
 }
 if (isset($_GET['photo']) || $_SERVER['REQUEST_METHOD']==='POST') {
     $id=(int)($_GET['photo']??$_POST['id']??0);
-    $row=db_fetch($pdo,"SELECT * FROM Payment_report WHERE id=? AND $pending",[$id]);
+    $row=isset($_GET['photo'])
+        ? db_fetch($pdo,"SELECT * FROM Payment_report WHERE id=? AND receipt_file_id IS NOT NULL",[$id])
+        : db_fetch($pdo,"SELECT * FROM Payment_report WHERE id=? AND $pending",[$id]);
     if (!$row) {
         if (isset($_GET['photo'])) {http_response_code(404);exit;}
         vp_done('این درخواست دیگر منتظر بررسی نیست.','warning');
@@ -69,7 +71,7 @@ if($unsynced): ?>
 <p>فقط دکمه‌های مدیریت پیام‌های باقی‌مانده بسته می‌شود. موجودی و وضعیت پرداخت تغییر نمی‌کند.</p>
 <?php foreach($unsynced as $notice): ?><form method="post"><?php vp_csrf() ?>
 <input type="hidden" name="order" value="<?= ve($notice['id_order']) ?>">
-<bdi><?= ve($notice['id_order']) ?></bdi> · <?= (int)$notice['remaining'] ?> پیام
+<a href="order.php?order=<?=rawurlencode($notice['id_order'])?>"><bdi><?= ve($notice['id_order']) ?></bdi></a> · <?= (int)$notice['remaining'] ?> پیام
 <button class="btn btn-ghost" name="decision" value="retry_notices">تلاش دوباره</button></form><?php endforeach ?>
 </section><?php endif;
 if (!$rows) echo '<div class="card">رسید منتظر بررسی وجود ندارد.</div>';
@@ -80,7 +82,7 @@ if($rows): ?>
 <?php endif; foreach(array_slice($rows,0,20) as $r):
 $amount=vb_dep_expected_toman($pdo,$r['id_order'],$r['price']);
 ?>
-<details class="card"><summary><?= ve($r['id_order']) ?> · <?= number_format($amount) ?> تومان · <?= safe_date($r['time'],'Y/m/d H:i:s') ?></summary>
+<details class="card"><summary><a href="order.php?payment=<?=(int)$r['id']?>"><?= ve($r['id_order']) ?></a> · <?= number_format($amount) ?> تومان · <?= safe_date($r['time'],'Y/m/d H:i:s') ?></summary>
 <p>کاربر <?= ve($r['id_user']) ?> · <?= ve($r['Payment_Method']) ?> · مبلغ پایه <?= number_format((float)$r['price']) ?> تومان</p>
 <?php if ($r['receipt_file_id']): ?><img loading="lazy" src="?photo=<?= (int)$r['id'] ?>" alt="دریافت تصویر ممکن نشد. پیام ربات را بررسی کنید."><?php else: ?>تصویر ذخیره نشده است. پیام ربات را بررسی کنید.<?php endif; ?>
 <p><?= ve($r['dec_not_confirmed']) ?></p>

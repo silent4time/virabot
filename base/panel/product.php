@@ -140,7 +140,7 @@ include __DIR__ . '/inc/layout_head.php';
 </div>
 <div class="catalog-actions">
 <button class="btn btn-ghost">نمایش</button>
-<?php if($navOwner): ?><a class="btn btn-ghost" href="categories.php">مدیریت دسته‌بندی‌ها</a><?php endif; ?>
+<?php if($navOwner): ?><a class="btn btn-ghost" href="categories.php">مدیریت دسته‌بندی‌ها</a> <a class="btn btn-ghost" href="software.php">آپلود نرم‌افزارها</a><?php endif; ?>
 </div>
 </form>
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:18px" class="fade-up">

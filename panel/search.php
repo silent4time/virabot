@@ -27,6 +27,7 @@ if(mb_strlen($q)>=2){
         foreach($rows as $r){
             $values=array_map(fn($k)=>$r[$k]??'', $fields);
             $url=$route==='user'?'user.php?id='.(int)$values[0]:$route.'.php?q='.rawurlencode($values[1]);
+            if(in_array($route,['invoice','payment'],true))$url='order.php?'.($route==='invoice'?'invoice':'order').'='.rawurlencode($values[0]);
             echo '<tr>';
             foreach($values as $v)echo '<td><a href="'.ve($url).'">'.ve($v).'</a></td>';
             echo '</tr>';

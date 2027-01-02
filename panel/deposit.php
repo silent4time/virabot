@@ -264,7 +264,7 @@ if(!$isOwner&&!in_array($part,['overview','reports'],true)) continue; ?>
   <div class="card-head"><div class="card-title">آخرین واریزها</div></div>
   <div class="card-body" style="overflow-x:auto"><table class="table"><thead><tr><th>#</th><th>زمان پیامک</th><th>مبلغ (ریال)</th><th>منبع</th><th>وضعیت</th><th>فاکتور</th></tr></thead><tbody>
   <?php foreach ($deps as $d): ?>
-    <tr><td><?= (int) $d['id'] ?></td><td dir="ltr"><?= $h(vb_dep_fmt_time((int) $d['occurred_at'])) ?></td><td><?= number_format((int) $d['rial']) ?></td><td><?= $h($d['transport']) ?></td><td><?= $h($d['status'] . ($d['consumed_by'] ? ' / ' . $d['consumed_by'] : '')) ?></td><td dir="ltr"><?= $h($d['id_order'] ?? '') ?></td></tr>
+    <tr><td><?= (int) $d['id'] ?></td><td dir="ltr"><?= $h(vb_dep_fmt_time((int) $d['occurred_at'])) ?></td><td><?= number_format((int) $d['rial']) ?></td><td><?= $h($d['transport']) ?></td><td><?= $h($d['status'] . ($d['consumed_by'] ? ' / ' . $d['consumed_by'] : '')) ?></td><td dir="ltr"><?php if(!empty($d['id_order'])): ?><a href="order.php?order=<?=rawurlencode($d['id_order'])?>"><?= $h($d['id_order'] ?? '') ?></a><?php endif ?></td></tr>
   <?php endforeach; ?>
   </tbody></table></div>
 </div>
@@ -273,7 +273,7 @@ if(!$isOwner&&!in_array($part,['overview','reports'],true)) continue; ?>
   <div class="card-head"><div class="card-title">حالت سایه: تصمیم ربات در برابر تصمیم ادمین</div></div>
   <div class="card-body" style="overflow-x:auto"><table class="table"><thead><tr><th>فاکتور</th><th>تصمیم ربات</th><th>دلیل</th><th>واریز</th><th>وضعیت واقعی</th></tr></thead><tbody>
   <?php foreach ($shadow as $r): ?>
-    <tr><td dir="ltr"><?= $h($r['id_order']) ?></td><td><?= $h($r['outcome']) ?></td><td><?= $h($r['reason']) ?></td><td><?= $h($r['deposit_id'] ?? '') ?></td><td><?= $h(($r['payment_Status'] ?? '') . ($r['confirmed_by'] ? ' / ' . $r['confirmed_by'] : '')) ?></td></tr>
+    <tr><td dir="ltr"><?php if(!empty($r['id_order'])): ?><a href="order.php?order=<?=rawurlencode($r['id_order'])?>"><?= $h($r['id_order']) ?></a><?php endif ?></td><td><?= $h($r['outcome']) ?></td><td><?= $h($r['reason']) ?></td><td><?= $h($r['deposit_id'] ?? '') ?></td><td><?= $h(($r['payment_Status'] ?? '') . ($r['confirmed_by'] ? ' / ' . $r['confirmed_by'] : '')) ?></td></tr>
   <?php endforeach; ?>
   </tbody></table></div>
 </div>

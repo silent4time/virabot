@@ -147,7 +147,7 @@ include __DIR__ . '/inc/layout_head.php';
               <td style="color:var(--text-dim)"><?= $i++ ?></td>
               <td class="cell-mono"><?= htmlspecialchars($p['id_user'] ?? '—') ?></td>
               <td class="cell-mono" style="color:var(--accent)">
-                <?= htmlspecialchars(trunc((string) ($p['id_order'] ?? '—'), 18)) ?>
+                <?php if($navOwner): ?><a href="order.php?payment=<?=(int)$p['id']?>"><?php endif ?><?=htmlspecialchars($p['id_order']??'—',ENT_QUOTES)?><?php if($navOwner): ?></a><?php endif ?>
               </td>
               <td class="cell-strong cell-num"><?= number_format((int) ($p['price'] ?? 0)) ?> <span
                   style="color:var(--text-dim);font-weight:400;font-size:.72rem"><?= $textbotlang['panel']['paymentDetailTrackingCode'] ?></span></td>
