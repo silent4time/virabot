@@ -38,7 +38,7 @@ ZIP_DROP_DIR="${ZIP_DROP_DIR:-/home}"
 # Top-level patch files copied by BOTH install (apply_patch_files) and update (do_update).
 # Every patch/*.php the bot loads at runtime must be here (tests/install_lists_test.php checks it).
 # patch/cronbot/*.php is copied as a whole directory in both paths.
-PATCH_FILES=(botapi.php function.php index.php admin.php keyboard.php table.php Eylan.php apply_eylan_panels.php eylan_diag.php eylan_wg_diag.php Connectix.php apply_connectix_panels.php apply_fixes.php license_client.php version apply_branding.php ensure_webhook_secret.php panel_sync.php sync_api.php panels.php update_protocol.php update_channel.php update_progress.php card_payment.php nvpanel.php nvpanel_ovpn.php deposit_api.php deposit.php vp1.php vp_match.php vision.php)
+PATCH_FILES=(botapi.php function.php index.php admin.php keyboard.php table.php Eylan.php apply_eylan_panels.php eylan_diag.php eylan_wg_diag.php Connectix.php apply_connectix_panels.php apply_fixes.php license_client.php version apply_branding.php ensure_webhook_secret.php panel_sync.php sync_api.php panels.php update_protocol.php update_channel.php update_progress.php software.php card_payment.php nvpanel.php nvpanel_ovpn.php deposit_api.php deposit.php vp1.php vp_match.php vision.php)
 
 # رنگ‌ها
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'

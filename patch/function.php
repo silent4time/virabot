@@ -1333,6 +1333,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
             update("user", "score", $scorenew, "id", $Balance_id['id']);
         }
         update("invoice", "Status", "active", "username", $get_invoice['username']);
+        vb_app_send($pdo,$Balance_id['id'],$info_product['vb_files']??null);
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
             update("invoice", "Status", "active", "id_invoice", $get_invoice['id_invoice']);
             $textconfrom = sprintf($textbotlang['hardcoded']['paymentConfirmedNewService'], $username_ac, $get_invoice['Service_location'], $Balance_id['id'], $Payment_report['id_order'], $Balance_id['username'], $Balance_id['Balance'], $format_price_cart, $Payment_report['dec_not_confirmed']);
@@ -3413,6 +3414,7 @@ if (!function_exists('vb_sync_create_user')) {
     }
 }
 
+require_once __DIR__.'/software.php';
 if (is_file(__DIR__ . '/update_channel.php')) {
     require_once __DIR__ . '/update_channel.php';
 }

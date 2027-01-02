@@ -18,6 +18,11 @@ window.openEditModal = function (p) {
     document.getElementById('edit_agent').value = p.agent || '';
     document.getElementById('edit_note').value = p.note || '';
 
+    let ids = [];
+    try { ids = JSON.parse(p.vb_files || '[]'); } catch {}
+    document.getElementById('edit_note').form.querySelectorAll('input[name="software[]"]').forEach(box=>{
+        box.checked = Array.isArray(ids) && ids.includes(Number(box.value));
+    });
     var sel = document.getElementById('edit_panel');
     if (sel) {
         for (var i = 0; i < sel.options.length; i++) {
