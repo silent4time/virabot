@@ -8,7 +8,7 @@ function vp_types(): array {
         'x-ui_single'=>['X-UI Single','token'],
         'alireza_single'=>['3X-UI Alireza','login'],
         'Manualsale'=>['Manual Sale','manual'],
-        'hiddify'=>['Hiddify','url'],
+        'hiddify'=>['Hiddify','token'],
         'WGDashboard'=>['WGDashboard','token'],
         's_ui'=>['S-UI','token'],
         'ibsng'=>['IBSng','login'],
@@ -61,6 +61,8 @@ function vp_panel_connection(string $kind,array $data): array {
         if(!vp_nv_authenticated($panel)) throw new InvalidArgumentException('اتصال و توکن ویرانت تأیید نشد. تغییری ذخیره نشد.');
         return $panel;
     }
+    if($kind==='hiddify')return ['type'=>$kind,'version_panel'=>'0','url_panel'=>$url,'username_panel'=>'null',
+        'password_panel'=>'null','secret_code'=>$password,'inboundid'=>'1','inbound_deactive'=>'1'];
     $url=$mode==='manual'?'null':$url;
     return ['type'=>$kind==='pasarguard'?'marzban':$kind,'version_panel'=>$kind==='pasarguard'?'1':'0',
         'url_panel'=>$url,'linksubx'=>$url,'username_panel'=>$mode==='login'?$login:'null',

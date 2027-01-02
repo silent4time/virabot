@@ -85,6 +85,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             ]);
         }catch(InvalidArgumentException $e){vp_done($e->getMessage(),'error');}
         $fields=['url_panel','username_panel','password_panel'];
+        if($kind==='hiddify')$fields[]='secret_code';
         if($kind==='eylan'){
             $fields[]='inboundid';
             if($old['inbound_deactive']===$old['inboundid'])$fields[]='inbound_deactive';
@@ -104,9 +105,19 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         vp_done($message,str_starts_with($message,'ویرانت ·')?'success':'warning');
     }
     if ($old && in_array($cmd,['probe','sync'],true)) {
+        require_once __DIR__.'/inc/network_probe.php';
+        if(in_array($old['type'],['mirza_agent','x-ui_single','alireza_single','hiddify','WGDashboard','s_ui','ibsng','mikrotik'],true)){
+            if($cmd!=='probe')vp_done('همگام‌سازی کاربران این پنل پشتیبانی نمی‌شود.','error');
+            try{[$ok,$message]=vp_extra_probe($old);}
+            catch(Throwable $e){$ok=false;$message='اجرای آزمون ممکن نشد. افزونهٔ cURL سرور را بررسی کنید.';}
+            vp_audit($ok?'panel.probe.ok':'panel.probe.failed',$id);
+            vp_done($message,$ok?'success':'error');
+        }
         if($old['type']==='eylan'){
             if($cmd!=='probe')vp_done('همگام‌سازی کاربران ایلان پشتیبانی نمی‌شود.','error');
             require_once __DIR__.'/../Eylan.php';
+            if(parse_url($old['url_panel'],PHP_URL_SCHEME)!=='https')vp_done('نشانی پایهٔ HTTPS ایلان لازم است.','error');
+            if(in_array(trim($old['password_panel']??''),['','null'],true))vp_done('کلید API ایلان ثبت نشده است.','error');
             $result=eylan_request('GET','/api/v1/users/stats',$old);
             $http=(int)($result['http_code']??0);
             $ok=$http===200 && ($result['success']??false)===true && is_numeric($result['total_users']??null);
@@ -115,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 401=>'کلید API ایلان پذیرفته نشد.',
                 403=>'مجوز آمار برای این کلید کافی نیست.',
                 404=>'مسیر آمار در این نسخه یا نشانی پیدا نشد.',
-                default=>'اتصال ایلان تأیید نشد. نشانی، گواهی و پاسخ API را بررسی کنید.'
+                default=>vp_probe_error($http,(int)($result['curl_errno']??0))
             },$ok?'success':'warning');
         }
         if($old['type']==='nvpanel'){
@@ -133,6 +144,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $count=$result['seen']??count($result['users']??[]);
             $ok=empty($result['error']) && ($result['complete']??false);
             $message=$ok?'اتصال برقرار شد. تعداد سرویس‌ها '.(int)$count:'دریافت کامل نشد. پشتیبانی نوع پنل و اتصال را بررسی کنید.';
+            if($cmd==='probe' && !$ok && preg_match('/^http (\d+)$/D',$result['error']??'',$match))$message=vp_probe_error((int)$match[1]);
             if($cmd==='probe' && vp_panel_kind($old)==='nexguard' && !$ok){
                 $message=match($result['error']??''){
                     'http 401'=>'کلید API یا روش احراز هویت Bearer تأیید نشد.',
@@ -257,7 +269,9 @@ vp_head('پنل‌های شبکه','network','');
 </form>
 <p hidden id="nv-help">توکن مصرف‌کنندهٔ ViraNet با استعلام موجودی بررسی می‌شود.</p><p hidden id="nx-help">اتصال آزمایشی PasarGuard با Bearer. نشانی پایهٔ HTTPS همراه پورت، بدون مسیر و کلید نماینده با پیشوند <bdi>nx_key_</bdi> را وارد کنید. پیش از فروش گروه، ساخت کاربر، اشتراک، مصرف، تمدید و افزایش حجم را آزمایش کنید.</p>
 <p class="muted">پس از ثبت، اتصال و تنظیمات سرویس را بررسی و سپس فروش را فعال کنید.</p></section>
-<p>در زمان‌هایی که با صفحه کار نمی‌کنید، دسترسی HTTPS مبدأهای عمومی هر ۹۰ ثانیه بررسی می‌شود. برای بررسی مجوز، آزمون اتصال را اجرا کنید.</p><div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2></div>
+<p>در زمان‌هایی که با صفحه کار نمی‌کنید، دسترسی HTTPS مبدأهای عمومی هر ۹۰ ثانیه بررسی می‌شود. برای بررسی مجوز، آزمون اتصال را اجرا کنید.</p><div class="net-top"><h2>پنل‌های اضافه‌شده · <?= count($panels) ?></h2>
+<button type="button" class="btn btn-ghost" id="probe-all" hidden>آزمون اتصال همهٔ پنل‌ها</button>
+<output id="probe-progress" aria-live="polite"></output></div>
 <?php if(!$panels): ?><p>هنوز پنلی اضافه نشده است.</p><?php endif; ?>
 <?php foreach($panels as $p):
 $kind=vp_panel_kind($p);
@@ -269,7 +283,7 @@ $host=parse_url((string)$p['url_panel'],PHP_URL_HOST);
 <details data-list-item data-sort-labels="نام پنل|نوع|وضعیت" data-k0="<?= htmlspecialchars((string)($p['name_panel']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($p['type']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($p['status']??''),ENT_QUOTES) ?>" class="card net-row" id="panel-<?= (int)$p['id'] ?>" <?= (int)($_GET['edit']??0)===(int)$p['id']?'open':'' ?>><summary class="net-summary">
 <span class="net-line">
 <strong><?= ve($p['name_panel']) ?></strong>
-<?php if($kind!=='Manualsale'): ?><small data-check="<?= (int)$p['id'] ?>">در انتظار بررسی</small><?php endif ?>
+<?php if($kind!=='Manualsale'): ?><small data-check="<?= (int)$p['id'] ?>">HTTPS · در انتظار بررسی</small><small data-probe-state aria-live="polite">API · بررسی نشده</small><?php endif ?>
 <span class="net-kind" dir="auto"><?= ve($types[$kind][0]??$kind) ?></span>
 <span class="tag <?= $p['status']==='active'?'tag-ok':'tag-no' ?>"><?= $p['status']==='active'?'فعال':'غیرفعال' ?></span></span>
 <span class="btn btn-ghost"><span class="edit-open">ویرایش</span><span class="edit-close">بستن</span></span>
@@ -314,20 +328,20 @@ $host=parse_url((string)$p['url_panel'],PHP_URL_HOST);
 <label style="width:100%"><?= $label ?> (JSON)<code dir="ltr" style="overflow-wrap:anywhere"><?= ve($p[$field]??'—') ?></code><textarea name="<?= $field ?>" dir="ltr"></textarea></label><?php endforeach ?>
 <button name="action" value="protocol" class="btn btn-primary">ذخیره تنظیمات سرویس</button></form></details><?php endif; endif ?>
 <?php if(isset($types[$kind]) && !in_array($types[$kind][1],['manual','pending'],true)): ?>
-<details><summary><?= $types[$kind][1]==='login'?'تغییر رمز اتصال و مشخصات':($kind==='hiddify'?'تغییر نشانی':'تغییر توکن و مشخصات') ?></summary>
+<details><summary><?= $types[$kind][1]==='login'?'تغییر رمز اتصال و مشخصات':($kind==='hiddify'?'تغییر نشانی و کلید مدیر':'تغییر توکن و مشخصات') ?></summary>
 <p>برای تغییر رمز یا توکن ابتدا آن را در سرویس مقصد تغییر دهید، سپس اطلاعات جدید را در ویرابات ثبت کنید.</p>
 <form method="post" onsubmit="return confirm('مشخصات اتصال این پنل تغییر کند؟')"><?php vp_csrf(); ?>
 <input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
 <label>نشانی پنل<input name="url" dir="ltr" required autocomplete="off" value="<?= $kind==='hiddify'?'':ve($p['url_panel']) ?>"></label>
 <?php if($types[$kind][1]==='login'): ?><label>نام کاربری<input name="login" required value="<?= ve($p['username_panel']) ?>"></label><?php endif; ?>
-<?php if($kind!=='hiddify'): ?><label>رمز یا کلید جدید<input name="password" type="password" required autocomplete="new-password"></label><?php endif; ?>
+<label>رمز یا کلید جدید<input name="password" type="password" required autocomplete="new-password"></label>
 <?php if($kind==='eylan'): ?><label>اینباند<input name="inbound" value="<?= ve($p['inboundid']) ?>" required></label><?php endif; ?>
 <button class="btn btn-primary" name="action" value="connection">جایگزینی اتصال</button></form></details>
 <?php endif; ?>
 <?php if($kind!=='Manualsale'): ?><form method="post"><?php vp_csrf(); ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
 <button class="btn btn-ghost" data-inline-check name="action" value="probe">آزمون اتصال</button>
 <?php if($kind==='nvpanel'): ?><button class="btn btn-ghost" name="action" value="catalog" onclick="return confirm('نام و مدت محصولات واردشده از ویرانت به‌روز شود؟ قیمت فروش و وضعیت فعلی حفظ می‌شود.')">دریافت محصولات ویرانت</button><?php endif ?>
-<?php if(!in_array($kind,['nvpanel','eylan'],true)): ?><button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button><?php endif; ?></form><?php endif; ?>
+<?php if(in_array($kind,['marzban','pasarguard','nexguard','rebecca','connectix','marzneshin'],true)): ?><button class="btn btn-ghost" name="action" value="sync" onclick="return confirm('همگام‌سازی می‌تواند سرویس وارد کند یا رکوردهای بدون مالک را طبق تنظیمات حذف کند. ادامه می‌دهید؟')">همگام‌سازی</button><?php endif; ?></form><?php endif; ?>
 </details><?php endforeach; ?>
 <script>
 // Probe the HTTPS origin, never the credential or a customer endpoint.
@@ -350,8 +364,8 @@ async function watchPanels(){
     if(response.redirected)return;
     const result=await response.json();
     if(panelBusy())break;
-    el.textContent=result?(Number(result.reachable)?'HTTPS · '+result.latency+' ms':'بدون پاسخ'):'بررسی دستی';
-   }catch{if(!panelBusy())el.textContent='نامشخص'}
+    el.textContent=result?(Number(result.reachable)?'HTTPS · '+result.latency+' ms':'HTTPS · بدون پاسخ'):'HTTPS · بررسی دستی';
+   }catch{if(!panelBusy())el.textContent='HTTPS · نامشخص'}
   }
  }
  setTimeout(watchPanels,90000);

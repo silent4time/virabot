@@ -37,9 +37,10 @@ function eylan_request($method, $endpoint, $panel, $body = null)
     $response = curl_exec($ch);
     $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $error = curl_error($ch);
+    $errno = curl_errno($ch);
     curl_close($ch);
     if ($error) {
-        return ['success' => false, 'error' => $error, 'http_code' => $httpCode];
+        return ['success' => false, 'error' => $error, 'curl_errno'=>$errno, 'http_code' => $httpCode];
     }
     $raw = (string) $response;
     $decoded = json_decode($raw, true);
@@ -1356,7 +1357,9 @@ function eylan_extend_user($namepanel, $username, $data_limit_gb, $days)
         'activation_type' => 'fixed_date',
     ];
     if ((int) $days > 0) {
-        $body['expiry_days'] = (int) $days;
+        // The update API documents expiry_date_str, unlike creation which also accepts expiry_days.
+        $body['expiry_date_str'] = (new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran')))
+            ->modify('+'.(int)$days.' days')->format('Y-m-d');
     }
     $result = eylan_request('PUT', '/api/v1/users/' . rawurlencode($username), $panel, $body);
     if (!eylan_http_ok($result)) {
