@@ -541,7 +541,12 @@ try {
     if(!$pdo->query("SHOW COLUMNS FROM marzban_panel LIKE 'renew_same_only'")->fetch()){
         $pdo->exec("ALTER TABLE marzban_panel ADD COLUMN renew_same_only TINYINT NOT NULL DEFAULT 0");
     }
-    foreach(['renew_price'=>'BIGINT UNSIGNED NULL','nv_product_id'=>'VARCHAR(64) NULL','vb_enabled'=>'TINYINT NOT NULL DEFAULT 1','nv_wholesale'=>'BIGINT NULL','nv_imported'=>'TINYINT NOT NULL DEFAULT 0'] as $column=>$definition){
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_software (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,title VARCHAR(80) NOT NULL,filename VARCHAR(180) NOT NULL,
+        bytes BIGINT UNSIGNED NOT NULL,storage_key CHAR(48) NOT NULL UNIQUE,token CHAR(32) NOT NULL UNIQUE,
+        enabled TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vb_download_settings (id INT PRIMARY KEY,origin VARCHAR(255) NOT NULL)");
+    foreach(['vb_files'=>'TEXT NULL','renew_price'=>'BIGINT UNSIGNED NULL','nv_product_id'=>'VARCHAR(64) NULL','vb_enabled'=>'TINYINT NOT NULL DEFAULT 1','nv_wholesale'=>'BIGINT NULL','nv_imported'=>'TINYINT NOT NULL DEFAULT 0'] as $column=>$definition){
         if(!$pdo->query("SHOW COLUMNS FROM product LIKE '$column'")->fetch()){
             $pdo->exec("ALTER TABLE product ADD COLUMN $column $definition");
         }

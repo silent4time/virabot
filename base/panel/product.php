@@ -14,10 +14,27 @@ if($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='bulk'){
   header('Location: product.php?category='.(int)($_GET['category']??0),true,303);
   exit;
 }
+$software=db_fetchAll($pdo,'SELECT id,title,filename,enabled FROM vb_software ORDER BY title,id');
+function softwareFields(array $files):void { ?>
+<div class="field full"><fieldset style="border:1px solid var(--bd);padding:14px;border-radius:10px;display:grid;gap:12px;min-width:0">
+<legend>نرم‌افزارهای همراه محصول</legend>
+<small>لینک موارد انتخاب‌شده پس از خرید موفق و در صورت تنظیم دامنه برای مشتری ارسال می‌شود.</small>
+<?php if(!$files): ?>هنوز فایلی ثبت نشده است.<?php endif ?>
+<?php foreach($files as $file): ?>
+<label style="display:flex;align-items:center;gap:10px;margin:0;overflow-wrap:anywhere">
+<input style="width:18px;height:18px;flex-shrink:0" type="checkbox" name="software[]" value="<?=(int)$file['id']?>">
+<span><?=htmlspecialchars($file['title'],ENT_QUOTES)?> · <bdi><?=htmlspecialchars($file['filename'],ENT_QUOTES)?></bdi><?=$file['enabled']?'':' (غیرفعال)'?></span></label>
+<?php endforeach ?></fieldset></div>
+<?php }
 $categories=db_fetchAll($pdo,'SELECT id,remark,vb_enabled FROM category ORDER BY vb_position,remark');
 $categoryNames=array_column($categories,'remark','id');
 if($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['action']??'', ['add','edit'],true)){
   csrf_check_post();
+  $picked=$_POST['software']??[];
+  if(!is_array($picked)||array_filter($picked,fn($id)=>!is_string($id)||!ctype_digit($id))||array_diff($picked,array_column($software,'id'))){
+    flash('error','فهرست نرم‌افزارها معتبر نیست.');header('Location: product.php');exit;
+  }
+  $selectedFiles=json_encode(array_values(array_unique(array_map('intval',$picked))));
   $renew=trim((string)($_POST['renew_price']??''));
   if(($renew!==''&&!preg_match('/^\d{1,12}$/D',$renew))||!preg_match('/^\d{1,12}$/D',(string)($_POST['price_product']??''))){
     flash('error','مبلغ را به تومان و با حداکثر ۱۲ رقم وارد کنید.');
@@ -52,8 +69,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add')
   try {
     db_query(
       $pdo,
-      "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status,vb_enabled,renew_price) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0',?,?)",
-      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category,isset($_POST['sale_enabled'])?1:0,$renew]
+      "INSERT INTO product (name_product,code_product,price_product,Volume_constraint,Service_time,Location,agent,data_limit_reset,note,category,hide_panel,one_buy_status,vb_enabled,renew_price,vb_files) VALUES (?,?,?,?,?,?,?,'no_reset',?,?,'{}','0',?,?,?)",
+      [$name, $code, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category,isset($_POST['sale_enabled'])?1:0,$renew,$selectedFiles]
     );
     flash('success', $textbotlang['panel']['productAddedPrefix'] . $name . $textbotlang['panel']['productAddedSuffix']);
   } catch (Exception $e) {
@@ -76,8 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
     try {
       db_query(
         $pdo,
-        "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=?,vb_enabled=?,renew_price=? WHERE id=?",
-        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, isset($_POST['sale_enabled'])?1:0, $renew, $pid]
+        "UPDATE product SET name_product=?,price_product=?,Volume_constraint=?,Service_time=?,Location=?,agent=?,note=?,category=?,vb_enabled=?,renew_price=?,vb_files=? WHERE id=?",
+        [$name, (int) ($_POST['price_product'] ?? 0), (int) ($_POST['volume_product'] ?? 0), (int) ($_POST['time_product'] ?? 0), $_POST['namepanel'] ?? '', $_POST['agent_product'] ?? '', $_POST['note_product'] ?? '', $category, isset($_POST['sale_enabled'])?1:0, $renew, $selectedFiles, $pid]
       );
       flash('success', $textbotlang['panel']['productEdited']);
     } catch (Exception $e) {
@@ -303,6 +320,7 @@ include __DIR__ . '/inc/layout_head.php';
             <label><?= $textbotlang['panel']['productColDescription'] ?></label>
             <input type="text" name="note_product" class="input" placeholder="<?= htmlspecialchars($textbotlang['panel']['productDescriptionOptional']) ?>">
           </div>
+          <?php softwareFields($software); ?>
         </div>
       </div>
       <div class="modal-foot">
@@ -373,9 +391,10 @@ include __DIR__ . '/inc/layout_head.php';
             </select>
           </div>
           <div class="field full">
-            <label><?= $textbotlang['panel']['productUnlimitedLabel'] ?></label>
+            <label>توضیحات</label>
             <input type="text" name="note_product" id="edit_note" class="input">
           </div>
+          <?php softwareFields($software); ?>
         </div>
       </div>
       <div class="modal-foot">
@@ -386,7 +405,7 @@ include __DIR__ . '/inc/layout_head.php';
   </div>
 </div>
 
-<script src="js/product.js?v=606"></script>
+<script src="js/product.js?v=software1"></script>
 <?php if(isset($_GET['add'])): ?><script>window.addEventListener('DOMContentLoaded',()=>openModal('addModal'))</script><?php endif; ?>
 
 <?php include __DIR__ . '/inc/layout_foot.php'; ?>

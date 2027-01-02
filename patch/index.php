@@ -4317,6 +4317,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         return;
     }
     update("invoice", "Status", "active", "username", $username_ac);
+    vb_app_send($pdo,$from_id,$info_product['vb_files']??null);
     $output_config_link = "";
     $config = "";
     $output_config_link = $marzban_list_get['sublink'] == "onsublink" ? $dataoutput['subscription_url'] : "";
@@ -4910,6 +4911,7 @@ if ($user['step'] == "createusertest" || $user['step'] == "createusertest_cx" ||
         $stmt = $pdo->prepare("INSERT IGNORE INTO invoice (id_user, id_invoice, username,time_sell, Service_location, name_product, price_product, Volume, Service_time,Status,notifctions) VALUES (?, ?, ?, ?, ?, ?, ?,?,?,?,?)");
         $Status = "active";
         $stmt->execute([$from_id, $randomString, $username_acc, $date, $user['Processing_value'], $info_product['name_product'], $info_product['price_product'], $info_product['Volume_constraint'], $info_product['Service_time'], $Status, $notifctions]);
+        vb_app_send($pdo,$from_id,$info_product['vb_files']??null);
         $config = "";
         $output_config_link = $marzban_list_get['sublink'] == "onsublink" ? $dataoutput['subscription_url'] : "";
         if ($marzban_list_get['config'] == "onconfig") {
