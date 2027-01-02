@@ -280,7 +280,7 @@ $capacity=$p['limit_panel']==='unlimited'?'نامحدود':(is_numeric($p['limit
 $accessLabel=(['all'=>'همه']+$groups)[$p['agent']??'']??'تعیین نشده';
 $host=parse_url((string)$p['url_panel'],PHP_URL_HOST);
 ?>
-<details data-list-item data-sort-labels="نام پنل|نوع|وضعیت" data-k0="<?= htmlspecialchars((string)($p['name_panel']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($p['type']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($p['status']??''),ENT_QUOTES) ?>" class="card net-row" id="panel-<?= (int)$p['id'] ?>" <?= (int)($_GET['edit']??0)===(int)$p['id']?'open':'' ?>><summary class="net-summary">
+<details data-list-item data-sort-labels="نام پنل|نوع|وضعیت" data-k0="<?= htmlspecialchars((string)($p['name_panel']??''),ENT_QUOTES) ?>" data-k1="<?= htmlspecialchars((string)($p['type']??''),ENT_QUOTES) ?>" data-k2="<?= htmlspecialchars((string)($p['status']??''),ENT_QUOTES) ?>" class="card net-row" data-panel-kind="<?= ve($kind) ?>" data-panel-auth="<?= ve($types[$kind][1]??'') ?>" id="panel-<?= (int)$p['id'] ?>" <?= (int)($_GET['edit']??0)===(int)$p['id']?'open':'' ?>><summary class="net-summary">
 <span class="net-line">
 <strong><?= ve($p['name_panel']) ?></strong>
 <?php if($kind!=='Manualsale'): ?><small data-check="<?= (int)$p['id'] ?>">HTTPS · در انتظار بررسی</small><small data-probe-state aria-live="polite">API · بررسی نشده</small><?php endif ?>
