@@ -15,6 +15,9 @@ function select(...$args) {
     return $row;
 }
 function virabot_payment_lock($id) { return true; }
+$dep = file_get_contents(__DIR__.'/../patch/deposit.php');
+$begin = strpos($dep, 'function vb_receipt_result(');
+eval(substr($dep,$begin,strpos($dep,'function vb_dep_close_notices(')-$begin));
 $start = strpos($src, '$closeReviewedNotice =');
 eval(substr($src, $start, strpos($src, '// Virabot 5.6.0', $start) - $start));
 $row = ['name_panel' => 'A&B', 'limit_panel' => 0, 'secret_code' => 'hidden',
@@ -34,17 +37,42 @@ define('BALE_ID_OFFSET', 1000000000000);
 $ENABLE_BALE = true;
 eval(substr($api, $start, strpos($api, 'function downloadTelegramFile', $start) - $start));
 foreach (['telegram' => 123, 'bale' => toBaleInternalId('456')] as $platform => $from_id) {
-    foreach ([true, false] as $canDelete) {
-        $row = ['payment_Status' => 'reject'];
+    $message_id = 17;
+    $canDelete = true;
+    $other = ['text'=>'manage','callback_data'=>'manageuser_123'];
+    $next = ['text'=>'yes','callback_data'=>'Confirm_pay_other'];
+    $update['callback_query']['message']=['chat'=>['id'=>456,'type'=>'private'],'reply_markup'=>['inline_keyboard'=>[
+        [['callback_data'=>'Confirm_pay_order'],['callback_data'=>'reject_pay_order']],[$other,$next]
+    ]]];
+    foreach (['reject','paid'] as $state) {
+        $row = ['payment_Status' => $state];
         $calls = [];
-        $message_id = 17;
         eval($handler);
         checkReview($calls[0][0] === 'answerCallbackQuery');
-        checkReview($calls[1] === ['deleteMessage', ['chat_id' => $from_id, 'message_id' => 17]]);
+        checkReview(str_contains($calls[0][1]['text'],$state==='paid'?'تأیید':'رد'));
+        checkReview($calls[1][0]==='editMessageReplyMarkup' && count($calls)===2);
+        checkReview(json_decode($calls[1][1]['reply_markup'],true)['inline_keyboard']===[[$other,$next]]);
         $route = resolvePlatformForRequest($calls[1][1]);
         checkReview($route['platform'] === $platform);
         checkReview((string) $route['raw_chat_id'] === ($platform === 'bale' ? '456' : '123'));
-        checkReview($canDelete ? count($calls) === 2 : $calls[2][0] === 'editMessageReplyMarkup');
+    }
+    $start = strpos($src, "    if (\$confirmCode === 'already_paid'");
+    $confirm = substr($src,$start,strpos($src,"    if (\$confirmCode === 'fulfil_failed'",$start)-$start);
+    $order_id='order';
+    $Payment_report=['id_invoice'=>'getconfigafterpay|demo'];
+    foreach (['already_paid','rejected_state','confirmed'] as $confirmCode) {
+        foreach ([true,false] as $fulfilled) {
+            $calls=[];
+            eval($confirm);
+            if ($confirmCode==='confirmed') {
+                checkReview(array_column($calls,0)===['editMessageReplyMarkup','sendMessage']);
+                checkReview($calls[1][1]['reply_to_message_id']===17);
+                checkReview(str_contains($calls[1][1]['text'],'ساخته شد')===$fulfilled);
+            } else {
+                checkReview(array_column($calls,0)===['answerCallbackQuery','editMessageReplyMarkup']);
+                checkReview(str_contains($calls[0][1]['text'],$confirmCode==='already_paid'?'تأیید':'رد'));
+            }
+        }
     }
     $textbotlang['keyboard']['alreadyReviewed'] = 'reviewed';
     $dataget = [null, 'invoice'];
@@ -55,7 +83,7 @@ foreach (['telegram' => 123, 'bale' => toBaleInternalId('456')] as $platform => 
         $start = strpos($src, '$id_invoice =', strpos($src, "preg_match('/" . $action));
         $end = strpos($src, "\n    }", strpos($src, '$closeReviewedNotice(', $start));
         eval(substr($src, $start, $end - $start) . '}');
-        checkReview($calls[1] === ['deleteMessage', ['chat_id' => $from_id, 'message_id' => 17]]);
+        checkReview($calls[1][0]==='editMessageReplyMarkup');
     }
 }
 echo "Admin review tests passed\n";

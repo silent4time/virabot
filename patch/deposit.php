@@ -847,6 +847,26 @@ function vb_dep_store_notice(PDO $pdo, string $order_id, $chatId, $sendResult): 
 }
 
 /** Auto-confirmed after a notice was sent: edit every stored notice and drop its buttons. */
+function vb_receipt_result($chat, $mid, string $order, array $rows, ?string $status): bool
+{
+    $keep = [];
+    foreach ($rows as $row) {
+        $buttons = array_values(array_filter($row, static fn($button) =>
+            !in_array($button['callback_data'] ?? '', ["Confirm_pay_$order", "reject_pay_$order"], true)));
+        if ($buttons) $keep[] = $buttons;
+    }
+    $target = ['chat_id'=>$chat, 'message_id'=>(int)$mid];
+    $reply = telegram('editMessageReplyMarkup', $target + [
+        'reply_markup'=>json_encode(['inline_keyboard'=>$keep], JSON_UNESCAPED_UNICODE)
+    ]);
+    if (preg_match('/message (is not modified|to edit not found)/i', (string)($reply['description'] ?? ''))) return true;
+    if ($status !== null) {
+        telegram('sendMessage', ['chat_id'=>$chat, 'reply_to_message_id'=>(int)$mid,
+            'text'=>$status.' · '.$order, 'allow_sending_without_reply'=>true]);
+    }
+    return !empty($reply['ok']);
+}
+
 function vb_dep_close_notices(PDO $pdo, string $order_id, ?string $decision = null): int
 {
     $n = 0;
@@ -854,15 +874,11 @@ function vb_dep_close_notices(PDO $pdo, string $order_id, ?string $decision = nu
         $st = $pdo->prepare('SELECT chat_id, message_id FROM payment_admin_notices WHERE id_order = ?');
         $st->execute([$order_id]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            if (function_exists('Editmessagetext')) {
-                $label = $decision === null ? vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id))
-                    : $decision . ' · ' . htmlspecialchars($order_id);
+            if (function_exists('telegram')) {
                 try {
-                    $reply = Editmessagetext($r['chat_id'], (int) $r['message_id'], $label, json_encode(['inline_keyboard' => []]));
+                    $label = $decision ?? vb_dep_t('deposit_notice_closed', htmlspecialchars($order_id));
+                    if (!vb_receipt_result($r['chat_id'], $r['message_id'], $order_id, [], $label)) continue;
                 } catch (Throwable $e) {
-                    continue;
-                }
-                if (empty($reply['ok']) && !preg_match('/message (is not modified|to edit not found)/i', (string)($reply['description'] ?? ''))) {
                     continue;
                 }
                 $pdo->prepare('DELETE FROM payment_admin_notices WHERE id_order = ? AND chat_id = ? AND message_id = ?')

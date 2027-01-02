@@ -1027,6 +1027,10 @@ function vb_dp_edit_notice($chat_id, $message_id, $text, $keyboard)
     if (empty($chat_id) || empty($message_id) || (int) $message_id <= 0) {
         return null;
     }
+    if ($keyboard instanceof Closure) {
+        $keyboard();
+        return null;
+    }
     return Editmessagetext($chat_id, $message_id, $text, $keyboard);
 }
 function DirectPayment($order_id, $image = 'images.jpg')
