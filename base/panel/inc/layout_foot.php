@@ -15,7 +15,7 @@
 
 <script src="js/connection-check.js?v=607" defer></script>
 <script src="js/tables.js?v=606" defer></script>
-<script src="js/field-help.js?v=606" defer></script>
+<script src="js/field-help.js?v=6012" defer></script>
 <script src="js/app.js"></script>
 </body>
 </html>
