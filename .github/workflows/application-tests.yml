@@ -24,7 +24,12 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           TEST_PHP: /usr/bin/php
-        run: python3 tests/auto_update_worker_test.py
+        run: |
+          set -eu
+          git -c core.autocrlf=true archive --format=zip -o "$RUNNER_TEMP/virabot-update.zip" HEAD
+          unzip -q "$RUNNER_TEMP/virabot-update.zip" -d "$RUNNER_TEMP/packaged"
+          cd "$RUNNER_TEMP/packaged"
+          python3 tests/auto_update_worker_test.py
   mariadb-systemd-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
